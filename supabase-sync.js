@@ -5,12 +5,15 @@
   var cfg = window.SUPABASE_CONFIG || {};
   var url = String(cfg.url || '');
   var anonKey = String(cfg.anonKey || '');
+  if (!/^https:\/\//i.test(url) || url.indexOf('COLE_AQUI') >= 0) url = 'https://cfwyqkunvwjjwpgocnri.supabase.co';
+  if (anonKey.length < 10 || anonKey.indexOf('COLE_AQUI') >= 0) anonKey = 'sb_publishable_M87qz3SzctEt9C-1wErJrg_zKvOgFq1';
   var ready = /^https:\/\//i.test(url) && anonKey.length > 10 &&
     anonKey !== 'COLE_AQUI_A_CHAVE_ANON_PUBLICA' && typeof window.supabase !== 'undefined';
   if (!ready) return;
   var db = null;
   try { db = window.supabase.createClient(url, anonKey); } catch (e) { return; }
   if (!db) return;
+  window.blueBladeSupabase = db;
 
   var LS = window.localStorage;
   var rawSetItem = Storage.prototype.setItem;
@@ -38,12 +41,14 @@
   function userToRow(u) {
     var guest = (u.guestStamps != null ? u.guestStamps : (u.guest_stamps || 0));
     return {
+      id: u.id || undefined,
       name: u.name || '', email: String(u.email || '').toLowerCase(), phone: u.phone || '',
       stamps: Number(u.stamps || 0), guest_stamps: Number(guest || 0)
     };
   }
   function rowToUser(r) {
     return {
+      id: r.id || '',
       name: r.name || '', email: String(r.email || '').toLowerCase(), phone: r.phone || '',
       stamps: Number(r.stamps || 0), guestStamps: Number(r.guest_stamps || 0)
     };
@@ -59,7 +64,7 @@
     var users = parseArr('blue_blade_users');
     var acc = parseObj('blue_blade_account');
     if (acc && acc.email && !users.some(function (u) { return u.email === acc.email; })) users.push(acc);
-    var rows = users.map(userToRow).filter(function (r) { return r.email; });
+    var rows = users.map(userToRow).filter(function (r) { return r.email && r.id; });
     if (!rows.length) return;
     var res = await db.from('customers').upsert(rows, { onConflict: 'email' });
     if (!res.error) rows.forEach(function (r) { lastPushed.customers[r.email] = JSON.stringify(r); });

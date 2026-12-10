@@ -21,4 +21,85 @@ document.getElementById('adminUsers')?.addEventListener('click',event=>{const bu
 (() => { const payment=document.getElementById('paymentScreen'),button=document.getElementById('confirmPix'),view=document.getElementById('contactsView'); if(!payment||!button||!view)return; const times=[]; for(let hour=9;hour<=12;hour++){for(const minute of [0,30]){if(hour===12&&minute>30)continue;times.push(`${String(hour).padStart(2,'0')}:${String(minute).padStart(2,'0')}`)}} for(let hour=14;hour<=18;hour++){for(const minute of [0,30]){if(hour===18&&minute>0)continue;times.push(`${String(hour).padStart(2,'0')}:${String(minute).padStart(2,'0')}`)}} times.push('18:20'); const screen=document.createElement('section');screen.id='scheduleScreen';screen.className='schedule-screen hidden';screen.innerHTML=`<button id="backToPayment" class="back-link" type="button">← Voltar para o pagamento</button><div class="schedule-card"><div class="schedule-header"><p class="eyebrow">ESCOLHA SEU HORÁRIO</p><h2>Agende seu atendimento</h2><p>Selecione o dia e um horário disponível para finalizar sua reserva.</p></div><label class="schedule-date">Data do atendimento<input id="scheduleDate" type="date"></label><div class="schedule-period"><h3>Manhã <span>09:00 às 12:30</span></h3><div class="time-grid">${times.filter(time=>time<'13:00').map(time=>`<button class="time-slot" type="button" data-time="${time}">${time}</button>`).join('')}</div></div><div class="schedule-period"><h3>Tarde <span>14:30 às 18:20</span></h3><div class="time-grid">${times.filter(time=>time>='14:30').map(time=>`<button class="time-slot" type="button" data-time="${time}">${time}</button>`).join('')}</div></div><p id="scheduleStatus" class="schedule-status"></p><button id="saveSchedule" class="primary-button schedule-submit" type="button">Confirmar horário <span>✓</span></button></div>`;view.appendChild(screen);const date=screen.querySelector('#scheduleDate'),status=screen.querySelector('#scheduleStatus');date.min=new Date().toISOString().split('T')[0];screen.querySelectorAll('.time-slot').forEach(slot=>slot.onclick=()=>{screen.querySelectorAll('.time-slot').forEach(item=>item.classList.remove('selected'));slot.classList.add('selected');screen.dataset.time=slot.dataset.time});button.addEventListener('click',()=>{payment.classList.add('hidden');screen.classList.remove('hidden');window.scrollTo(0,0)});screen.querySelector('#backToPayment').onclick=()=>{screen.classList.add('hidden');payment.classList.remove('hidden');window.scrollTo(0,0)};screen.querySelector('#saveSchedule').onclick=()=>{const time=screen.dataset.time;if(!date.value||!time){status.textContent='Escolha a data e o horário para continuar.';return}const booking={date:date.value,time,email:(getAccount()||{}).email||''};localStorage.setItem('blue_blade_booking',JSON.stringify(booking));status.textContent=`Horário reservado: ${date.value.split('-').reverse().join('/')} às ${time}.`;screen.querySelector('#saveSchedule').disabled=true}})();
 (() => { const screen=document.getElementById('scheduleScreen'); if(!screen)return; const date=document.getElementById('scheduleDate'),status=document.getElementById('scheduleStatus'),save=document.getElementById('saveSchedule'),slots=[...screen.querySelectorAll('.time-slot')],key='blue_blade_bookings'; const getBookings=()=>{let list=[];try{const v=JSON.parse(localStorage.getItem(key)||'[]');list=Array.isArray(v)?v:[]}catch(e){}let old=null;try{old=JSON.parse(localStorage.getItem('blue_blade_booking')||'null')}catch(e){}if(old&&!list.some(item=>item.date===old.date&&item.time===old.time)){list.push(old);localStorage.setItem(key,JSON.stringify(list))}return list}; const refresh=()=>{const day=date.value,bookings=getBookings();slots.forEach(slot=>{const reserved=bookings.some(item=>item.date===day&&item.time===slot.dataset.time);slot.disabled=reserved;slot.classList.toggle('reserved',reserved);slot.classList.remove('selected');slot.innerHTML=`${slot.dataset.time}<small>${reserved?'Reservado':'Disponível'}</small>`;slot.title=reserved?'Este horário já está reservado.':'Esse horário está disponível';slot.setAttribute('aria-label',`${slot.dataset.time} — ${reserved?'horário reservado':'esse horário está disponível'}`)});if(screen.dataset.time&&bookings.some(item=>item.date===day&&item.time===screen.dataset.time)){screen.dataset.time='';status.textContent='O horário selecionado acabou de ser reservado. Escolha outro.'}}; date.addEventListener('change',()=>{screen.dataset.time='';status.textContent='';save.disabled=false;refresh()});slots.forEach(slot=>slot.addEventListener('click',()=>{status.textContent='Esse horário está disponível.'}));save.addEventListener('click',()=>{const time=screen.dataset.time;if(!date.value||!time)return;const list=getBookings();if(list.some(item=>item.date===date.value&&item.time===time)){status.textContent='Esse horário acabou de ser reservado por outro cliente.';refresh();return}list.push({date:date.value,time,email:(getAccount()||{}).email||''});localStorage.setItem(key,JSON.stringify(list));status.textContent=`Horário reservado: ${date.value.split('-').reverse().join('/')} às ${time}.`;refresh();save.disabled=true});window.addEventListener('storage',event=>{if(event.key===key||event.key==='blue_blade_booking')refresh()});setInterval(refresh,1000);refresh()})();
 (() => { const save=document.getElementById('saveSchedule'),screen=document.getElementById('scheduleScreen'); if(!save||!screen)return; save.addEventListener('click',()=>{const time=screen.dataset.time,date=document.getElementById('scheduleDate').value;if(!date||!time)return;const account=(getAccount()||{}),services=[...document.querySelectorAll('.selected-service')].map(item=>item.textContent.replace('×','').trim()).join(', ')||'Serviço selecionado';const message=`Olá, Guilherme! Novo agendamento na Blue Blade:%0A%0ACliente: ${account.name||'Não informado'}%0AE-mail: ${account.email||'Não informado'}%0ATelefone: ${account.phone||'Não informado'}%0AData: ${date.split('-').reverse().join('/')}%0AHorário: ${time}%0AServiço(s): ${services}`;const whatsappUrl=`https://wa.me/5594992270764?text=${message}`;window.open(whatsappUrl,'_blank','noopener,noreferrer')})})();
+
+/* O administrador e os clientes usam a mesma tabela de cadastros. A conta do
+   administrador nunca deve aparecer como um cartão de fidelidade. */
+(() => {
+  const adminEmail = 'guilherme.consilva8754@gmail.com';
+  const adminUsers = document.getElementById('adminUsers');
+  if (!adminUsers) return;
+
+  const hideAdminCard = () => {
+    adminUsers.querySelectorAll('.admin-user-card').forEach(card => {
+      const email = card.querySelector('.admin-user-head p')?.innerHTML
+        .split('<br>')[0].replace(/<[^>]+>/g, '').trim().toLowerCase();
+      card.hidden = email === adminEmail;
+    });
+
+    const visibleCards = [...adminUsers.querySelectorAll('.admin-user-card')]
+      .some(card => !card.hidden);
+    const empty = adminUsers.querySelector('.empty-state');
+    if (!visibleCards && !empty) {
+      adminUsers.insertAdjacentHTML('beforeend',
+        '<div class="empty-state admin-no-customers"><h3>Nenhum cliente cadastrado</h3><p>Quando um cliente criar a conta, o cartão aparecerá aqui automaticamente.</p></div>');
+    }
+    if (visibleCards && empty?.classList.contains('admin-no-customers')) empty.remove();
+  };
+
+  new MutationObserver(hideAdminCard).observe(adminUsers, { childList: true, subtree: true });
+  hideAdminCard();
+
+  const config = window.SUPABASE_CONFIG || {};
+  const configured = /^https:\/\//i.test(String(config.url || '')) &&
+    String(config.anonKey || '').length > 10 &&
+    !String(config.anonKey).includes('COLE_AQUI');
+  const notice = document.createElement('p');
+  notice.className = 'admin-sync-notice';
+  notice.textContent = configured
+    ? 'Sincronização ativa: novos cadastros aparecerão aqui automaticamente.'
+    : 'Sincronização entre aparelhos desativada. Configure o Supabase para receber clientes de outros celulares ou computadores.';
+  adminUsers.parentElement.insertBefore(notice, adminUsers);
+})();
 (() => { const save=document.getElementById('saveSchedule'),date=document.getElementById('scheduleDate'),status=document.getElementById('scheduleStatus'); if(!save||!date||!status)return; save.addEventListener('click',()=>setTimeout(()=>{if(save.disabled&&date.value)status.textContent=`Horário reservado: ${date.value.split('-').reverse().join('/')} — aviso enviado para o WhatsApp.`},0))})();
+/* Supabase Auth integration. */
+(() => {
+  if (!window.supabase || !document.getElementById('authForm')) return;
+  const adminEmail = 'guilherme.consilva8754@gmail.com';
+  const cfg = window.SUPABASE_CONFIG || {};
+  const validUrl = /^https:\/\//i.test(String(cfg.url || '')) && !String(cfg.url).includes('COLE_AQUI') ? cfg.url : 'https://cfwyqkunvwjjwpgocnri.supabase.co';
+  const validKey = String(cfg.anonKey || '').length > 10 && !String(cfg.anonKey).includes('COLE_AQUI') ? cfg.anonKey : 'sb_publishable_M87qz3SzctEt9C-1wErJrg_zKvOgFq1';
+  const sb = window.blueBladeSupabase || window.supabase.createClient(validUrl, validKey);
+  const form = document.getElementById('authForm');
+  const passwordField = document.createElement('label');
+  passwordField.className = 'field';
+  passwordField.innerHTML = 'Senha<input id="authPassword" type="password" minlength="6" autocomplete="current-password" required placeholder="Mínimo de 6 caracteres">';
+  form.querySelector('#loginPhone').closest('.field').after(passwordField);
+  const users = () => { try { const list = JSON.parse(localStorage.getItem('blue_blade_users') || '[]'); return Array.isArray(list) ? list : []; } catch (e) { return []; } };
+  const saveUser = user => { const list = users().filter(item => item.email !== user.email); list.push(user); localStorage.setItem('blue_blade_users', JSON.stringify(list)); localStorage.setItem(accountKey, JSON.stringify(user)); };
+  const syncCustomer = async (authUser, name, phone) => {
+    const previous = users().find(item => item.id === authUser.id) || {};
+    const user = { id: authUser.id, name: name || authUser.user_metadata?.name || previous.name || '', email: authUser.email.toLowerCase(), phone: phone || authUser.user_metadata?.phone || previous.phone || '', stamps: Number(previous.stamps || 0), guestStamps: Number(previous.guestStamps || 0) };
+    saveUser(user);
+    if (user.email !== adminEmail) {
+      const result = await sb.from('customers').upsert({ id: user.id, name: user.name, email: user.email, phone: user.phone, stamps: user.stamps, guest_stamps: user.guestStamps }, { onConflict: 'id' });
+      if (result.error) throw result.error;
+    }
+    return user;
+  };
+  form.onsubmit = async event => {
+    event.preventDefault();
+    const email = $('email').value.trim().toLowerCase(), phone = $('loginPhone').value.trim(), name = $('userName').value.trim(), password = $('authPassword').value, creating = !$('nameField').classList.contains('hidden');
+    if (!email || password.length < 6 || (creating && !name)) { $('authMessage').textContent = creating ? 'Informe nome, e-mail, telefone e uma senha com 6 caracteres.' : 'Informe e-mail e senha válidos.'; return; }
+    $('authMessage').textContent = 'Conectando...';
+    try {
+      const response = creating ? await sb.auth.signUp({ email, password, options: { data: { name, phone } } }) : await sb.auth.signInWithPassword({ email, password });
+      if (response.error) throw response.error;
+      if (!response.data.user) throw new Error('Não foi possível criar a conta.');
+      if (!response.data.session) { $('authMessage').textContent = 'Conta criada. Confirme o e-mail recebido para entrar.'; return; }
+      const user = await syncCustomer(response.data.user, name, phone); localStorage.setItem(sessionKey, '1'); $('authMessage').textContent = ''; openApp();
+      if (user.email === adminEmail) localStorage.setItem('blue_blade_admin_auth', '1');
+    } catch (error) { $('authMessage').textContent = error?.message || 'Não foi possível concluir o acesso.'; }
+  };
+  $('logoutButton').onclick = async () => { await sb.auth.signOut(); localStorage.removeItem(sessionKey); localStorage.removeItem(accountKey); show('contactsView', false); show('authView', true); };
+  sb.auth.getSession().then(async ({ data }) => { if (!data.session?.user) return; try { const user = await syncCustomer(data.session.user); localStorage.setItem(sessionKey, '1'); localStorage.setItem(accountKey, JSON.stringify(user)); openApp(); } catch (error) { $('authMessage').textContent = error?.message || 'Não foi possível recuperar a sessão.'; } });
+})();
