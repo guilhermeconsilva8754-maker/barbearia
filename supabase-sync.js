@@ -7,6 +7,7 @@
   var anonKey = String(cfg.anonKey || '');
   if (!/^https:\/\//i.test(url) || url.indexOf('COLE_AQUI') >= 0) url = 'https://cfwyqkunvwjjwpgocnri.supabase.co';
   if (anonKey.length < 10 || anonKey.indexOf('COLE_AQUI') >= 0) anonKey = 'sb_publishable_M87qz3SzctEt9C-1wErJrg_zKvOgFq1';
+  window.SUPABASE_CONFIG = { url: url, anonKey: anonKey };
   var ready = /^https:\/\//i.test(url) && anonKey.length > 10 &&
     anonKey !== 'COLE_AQUI_A_CHAVE_ANON_PUBLICA' && typeof window.supabase !== 'undefined';
   if (!ready) return;
@@ -61,6 +62,8 @@
   }
 
   async function pushUsers() {
+    var auth = await db.auth.getSession();
+    if (!auth.data || !auth.data.session) return;
     var users = parseArr('blue_blade_users');
     var acc = parseObj('blue_blade_account');
     if (acc && acc.email && !users.some(function (u) { return u.email === acc.email; })) users.push(acc);
@@ -101,6 +104,8 @@
   }
 
   async function pullAll() {
+    var auth = await db.auth.getSession();
+    if (!auth.data || !auth.data.session) return false;
     var cust = await db.from('customers').select('*');
     if (cust.error || !cust.data) return false;
     var cont = await db.from('contacts').select('*');
