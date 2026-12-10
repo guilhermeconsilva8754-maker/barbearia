@@ -1,0 +1,195 @@
+/* Blue Blade - sincronizacao com Supabase (compartilha cadastros entre aparelhos).
+   Sem URL/chave reais em window.SUPABASE_CONFIG, este arquivo fica inativo
+   e o site continua usando o banco local do navegador (localStorage). */
+(function () {
+  var cfg = window.SUPABASE_CONFIG || {};
+  var url = String(cfg.url || '');
+  var anonKey = String(cfg.anonKey || '');
+  var ready = /^https:\/\//i.test(url) && anonKey.length > 10 &&
+    anonKey !== 'COLE_AQUI_A_CHAVE_ANON_PUBLICA' && typeof window.supabase !== 'undefined';
+  if (!ready) return;
+  var db = null;
+  try { db = window.supabase.createClient(url, anonKey); } catch (e) { return; }
+  if (!db) return;
+
+  var LS = window.localStorage;
+  var rawSetItem = Storage.prototype.setItem;
+  var suppress = false;
+  var timers = {};
+  var lastPushed = { customers: {}, contacts: {}, bookings: {} };
+
+  function rawGet(k) { try { return LS.getItem(k); } catch (e) { return null; } }
+  function parseArr(k) {
+    try { var v = JSON.parse(rawGet(k) || '[]'); return Array.isArray(v) ? v : []; }
+    catch (e) { return []; }
+  }
+  function parseObj(k) { try { return JSON.parse(rawGet(k) || 'null'); } catch (e) { return null; } }
+  function cacheWrite(k, v) {
+    suppress = true;
+    try { rawSetItem.call(LS, k, v); } catch (e) {}
+    suppress = false;
+  }
+  function debounce(name, fn) {
+    clearTimeout(timers[name]);
+    timers[name] = setTimeout(function () {
+      try { var p = fn(); if (p && p.catch) p.catch(function () {}); } catch (e) {}
+    }, 350);
+  }
+  function userToRow(u) {
+    var guest = (u.guestStamps != null ? u.guestStamps : (u.guest_stamps || 0));
+    return {
+      name: u.name || '', email: String(u.email || '').toLowerCase(), phone: u.phone || '',
+      stamps: Number(u.stamps || 0), guest_stamps: Number(guest || 0)
+    };
+  }
+  function rowToUser(r) {
+    return {
+      name: r.name || '', email: String(r.email || '').toLowerCase(), phone: r.phone || '',
+      stamps: Number(r.stamps || 0), guestStamps: Number(r.guest_stamps || 0)
+    };
+  }
+  function bookingId(b) { return String(b.date) + '|' + String(b.time) + '|' + String(b.email || ''); }
+  function sortedJson(arr, keyFn) {
+    return JSON.stringify(arr.slice().sort(function (a, b) {
+      return String(keyFn(a)).localeCompare(String(keyFn(b)));
+    }));
+  }
+
+  async function pushUsers() {
+    var users = parseArr('blue_blade_users');
+    var acc = parseObj('blue_blade_account');
+    if (acc && acc.email && !users.some(function (u) { return u.email === acc.email; })) users.push(acc);
+    var rows = users.map(userToRow).filter(function (r) { return r.email; });
+    if (!rows.length) return;
+    var res = await db.from('customers').upsert(rows, { onConflict: 'email' });
+    if (!res.error) rows.forEach(function (r) { lastPushed.customers[r.email] = JSON.stringify(r); });
+  }
+
+  async function pushContacts() {
+    var list = parseArr('blue_blade_contacts');
+    var acc = parseObj('blue_blade_account');
+    var owner = (acc && acc.email) || 'dono';
+    var rows = list.map(function (c) {
+      return { id: String(c.id), owner_email: owner, name: c.name || '', phone: c.phone || '' };
+    }).filter(function (r) { return r.id && r.id !== 'undefined' && r.id !== 'null'; });
+    if (rows.length) await db.from('contacts').upsert(rows, { onConflict: 'id' });
+    var ids = {};
+    rows.forEach(function (r) { ids[r.id] = 1; });
+    var removed = Object.keys(lastPushed.contacts).filter(function (id) { return !ids[id]; });
+    if (removed.length) await db.from('contacts').delete().in('id', removed);
+    lastPushed.contacts = {};
+    rows.forEach(function (r) { lastPushed.contacts[r.id] = JSON.stringify(r); });
+  }
+
+  async function pushBookings() {
+    var list = parseArr('blue_blade_bookings');
+    var rows = list.map(function (b) {
+      return { id: bookingId(b), date: b.date || null, time: b.time || '', email: b.email || '' };
+    }).filter(function (r) { return r.date && r.time; });
+    if (rows.length) await db.from('bookings').upsert(rows, { onConflict: 'id' });
+    var ids = {};
+    rows.forEach(function (r) { ids[r.id] = 1; });
+    var removed = Object.keys(lastPushed.bookings).filter(function (id) { return !ids[id]; });
+    if (removed.length) await db.from('bookings').delete().in('id', removed);
+    lastPushed.bookings = {};
+    rows.forEach(function (r) { lastPushed.bookings[r.id] = JSON.stringify(r); });
+  }
+
+  async function pullAll() {
+    var cust = await db.from('customers').select('*');
+    if (cust.error || !cust.data) return false;
+    var cont = await db.from('contacts').select('*');
+    var book = await db.from('bookings').select('*');
+
+    var remoteUsers = cust.data.map(rowToUser);
+    var localUsers = parseArr('blue_blade_users');
+    var acc = parseObj('blue_blade_account');
+    if (acc && acc.email &&
+        !localUsers.some(function (u) { return u.email === acc.email; }) &&
+        !remoteUsers.some(function (u) { return u.email === acc.email; })) {
+      localUsers.push(acc);
+    }
+    var userMap = {};
+    remoteUsers.forEach(function (u) { if (u.email) userMap[u.email] = u; });
+    localUsers.forEach(function (u) {
+      var k = String(u.email || '').toLowerCase();
+      if (k && !userMap[k]) userMap[k] = u;
+    });
+    var mergedUsers = Object.keys(userMap).sort().map(function (k) { return userMap[k]; });
+
+    var contactMap = {};
+    (cont.data || []).forEach(function (r) {
+      if (r.id) contactMap[String(r.id)] = { id: String(r.id), name: r.name || '', phone: r.phone || '' };
+    });
+    var localContacts = parseArr('blue_blade_contacts');
+    localContacts.forEach(function (c) {
+      if (c.id && !contactMap[String(c.id)]) contactMap[String(c.id)] = c;
+    });
+    var mergedContacts = Object.keys(contactMap).sort().map(function (k) { return contactMap[k]; });
+
+    var bookingMap = {};
+    (book.data || []).forEach(function (r) {
+      if (r.date && r.time) {
+        var b = { date: r.date, time: r.time, email: r.email || '' };
+        bookingMap[bookingId(b)] = b;
+      }
+    });
+    var localBookings = parseArr('blue_blade_bookings');
+    localBookings.forEach(function (b) {
+      if (b.date && b.time) bookingMap[bookingId(b)] = b;
+    });
+    var mergedBookings = Object.keys(bookingMap).sort().map(function (k) { return bookingMap[k]; });
+
+    var changed =
+      sortedJson(mergedUsers, function (u) { return u.email; }) !== sortedJson(localUsers, function (u) { return u.email; }) ||
+      sortedJson(mergedContacts, function (c) { return c.id; }) !== sortedJson(localContacts, function (c) { return c.id; }) ||
+      sortedJson(mergedBookings, bookingId) !== sortedJson(localBookings, bookingId);
+
+    cacheWrite('blue_blade_users', JSON.stringify(mergedUsers));
+    cacheWrite('blue_blade_contacts', JSON.stringify(mergedContacts));
+    cacheWrite('blue_blade_bookings', JSON.stringify(mergedBookings));
+
+    lastPushed.customers = {};
+    remoteUsers.forEach(function (u) { var r = userToRow(u); lastPushed.customers[r.email] = JSON.stringify(r); });
+    lastPushed.contacts = {};
+    (cont.data || []).forEach(function (r) { if (r.id) lastPushed.contacts[String(r.id)] = JSON.stringify(r); });
+    lastPushed.bookings = {};
+    (book.data || []).forEach(function (r) { if (r.date && r.time) lastPushed.bookings[bookingId(r)] = JSON.stringify(r); });
+
+    debounce('u', pushUsers);
+    debounce('c', pushContacts);
+    debounce('b', pushBookings);
+    return changed;
+  }
+
+  var reloadingFor = null;
+  async function syncNow() {
+    try {
+      var changed = await pullAll();
+      if (!changed) return;
+      var h = [rawGet('blue_blade_users'), rawGet('blue_blade_contacts'), rawGet('blue_blade_bookings')].join('||');
+      var seen = null;
+      try { seen = window.sessionStorage.getItem('sb_blueblade_hash_v1'); } catch (e) {}
+      if (seen === h || reloadingFor === h) return;
+      var ae = document.activeElement;
+      if (ae && /^(INPUT|TEXTAREA|SELECT)$/.test(ae.tagName || '')) return; // nao recarrega enquanto digita
+      reloadingFor = h;
+      try { window.sessionStorage.setItem('sb_blueblade_hash_v1', h); } catch (e) {}
+      setTimeout(function () { try { window.location.reload(); } catch (e) {} }, 60);
+    } catch (e) {}
+  }
+
+  var watched = { blue_blade_users: 1, blue_blade_account: 1, blue_blade_contacts: 1, blue_blade_bookings: 1 };
+  Storage.prototype.setItem = function (k, v) {
+    var r = rawSetItem.apply(this, arguments);
+    if (!suppress && watched[k]) {
+      if (k === 'blue_blade_users' || k === 'blue_blade_account') debounce('u', pushUsers);
+      if (k === 'blue_blade_contacts') debounce('c', pushContacts);
+      if (k === 'blue_blade_bookings') debounce('b', pushBookings);
+    }
+    return r;
+  };
+
+  syncNow();
+  setInterval(syncNow, 8000);
+})();
