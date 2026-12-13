@@ -15,6 +15,7 @@
   try { db = window.supabase.createClient(url, anonKey); } catch (e) { return; }
   if (!db) return;
   window.blueBladeSupabase = db;
+  window.blueBladeSync = { saveCustomer: saveCustomer, pullCustomer: pullCustomer };
 
   var LS = window.localStorage;
   var rawSetItem = Storage.prototype.setItem;
@@ -37,7 +38,7 @@
     clearTimeout(timers[name]);
     timers[name] = setTimeout(function () {
       try { var p = fn(); if (p && p.catch) p.catch(function () {}); } catch (e) {}
-    }, 350);
+    }, name === 'u' ? 0 : 350);
   }
   function userToRow(u) {
     var guest = (u.guestStamps != null ? u.guestStamps : (u.guest_stamps || 0));
@@ -46,6 +47,51 @@
       name: u.name || '', email: String(u.email || '').toLowerCase(), phone: u.phone || '',
       stamps: Number(u.stamps || 0), guest_stamps: Number(guest || 0)
     };
+  }
+
+  async function saveCustomer(user) {
+    var auth = await db.auth.getSession();
+    if (!auth.data || !auth.data.session) throw new Error('Sessão Supabase não encontrada.');
+    var email = String(user && user.email || '').trim().toLowerCase();
+    if (!email) throw new Error('Cliente sem e-mail.');
+    var byEmail = await db.from('customers').select('id').eq('email', email).maybeSingle();
+    if (byEmail.error) throw byEmail.error;
+    var existing = byEmail.data;
+    if (!existing && user.id) {
+      var byId = await db.from('customers').select('id').eq('id', user.id).maybeSingle();
+      if (byId.error) throw byId.error;
+      existing = byId.data;
+    }
+    var row = userToRow(user);
+    if (existing && existing.id) {
+      row.id = existing.id;
+      var updated = await db.from('customers').update({ name: row.name, email: row.email, phone: row.phone, stamps: row.stamps, guest_stamps: row.guest_stamps }).eq('id', existing.id).select('*').single();
+      if (updated.error) throw updated.error;
+      return rowToUser(updated.data);
+    }
+    if (!row.id) throw new Error('Cliente não encontrado no Supabase.');
+    var inserted = await db.from('customers').upsert(row, { onConflict: 'id' }).select('*').single();
+    if (inserted.error) throw inserted.error;
+    return rowToUser(inserted.data);
+  }
+
+  async function pullCustomer(authUser) {
+    var email = String(authUser && authUser.email || '').toLowerCase();
+    var result = authUser && authUser.id
+      ? await db.from('customers').select('*').eq('id', authUser.id).maybeSingle()
+      : await db.from('customers').select('*').eq('email', email).maybeSingle();
+    if (result.error) throw result.error;
+    if (!result.data && email) result = await db.from('customers').select('*').eq('email', email).maybeSingle();
+    if (result.error) throw result.error;
+    if (!result.data) return null;
+    var user = rowToUser(result.data);
+    var users = parseArr('blue_blade_users').filter(function (u) { return String(u.email || '').toLowerCase() !== user.email; });
+    users.push(user);
+    cacheWrite('blue_blade_users', JSON.stringify(users));
+    cacheWrite('blue_blade_account', JSON.stringify(user));
+    cacheWrite('blue_blade_loyalty_stamps', String(user.stamps));
+    cacheWrite('blue_blade_guest_stamps', String(user.guestStamps));
+    return user;
   }
   function rowToUser(r) {
     return {
@@ -67,10 +113,13 @@
     var users = parseArr('blue_blade_users');
     var acc = parseObj('blue_blade_account');
     if (acc && acc.email && !users.some(function (u) { return u.email === acc.email; })) users.push(acc);
-    var rows = users.map(userToRow).filter(function (r) { return r.email && r.id; });
-    if (!rows.length) return;
-    var res = await db.from('customers').upsert(rows, { onConflict: 'email' });
-    if (!res.error) rows.forEach(function (r) { lastPushed.customers[r.email] = JSON.stringify(r); });
+    var rows = users.map(userToRow).filter(function (r) { return r.email; });
+    for (var i = 0; i < rows.length; i++) {
+      try {
+        var saved = await saveCustomer(rows[i]);
+        lastPushed.customers[saved.email] = JSON.stringify(userToRow(saved));
+      } catch (e) { console.warn('Falha ao sincronizar cliente:', e); }
+    }
   }
 
   async function pushContacts() {

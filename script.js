@@ -77,12 +77,12 @@ document.getElementById('adminUsers')?.addEventListener('click',event=>{const bu
   const users = () => { try { const list = JSON.parse(localStorage.getItem('blue_blade_users') || '[]'); return Array.isArray(list) ? list : []; } catch (e) { return []; } };
   const saveUser = user => { const list = users().filter(item => item.email !== user.email); list.push(user); localStorage.setItem('blue_blade_users', JSON.stringify(list)); localStorage.setItem(accountKey, JSON.stringify(user)); };
   const syncCustomer = async (authUser, name, phone) => {
-    const previous = users().find(item => item.id === authUser.id) || {};
-    const user = { id: authUser.id, name: name || authUser.user_metadata?.name || previous.name || '', email: authUser.email.toLowerCase(), phone: phone || authUser.user_metadata?.phone || previous.phone || '', stamps: Number(previous.stamps || 0), guestStamps: Number(previous.guestStamps || 0) };
+    const remote = await window.blueBladeSync?.pullCustomer?.(authUser);
+    const previous = remote || users().find(item => item.id === authUser.id) || users().find(item => item.email === authUser.email.toLowerCase()) || {};
+    const user = { id: authUser.id || previous.id, name: name || authUser.user_metadata?.name || previous.name || '', email: authUser.email.toLowerCase(), phone: phone || authUser.user_metadata?.phone || previous.phone || '', stamps: Number(previous.stamps || 0), guestStamps: Number(previous.guestStamps || 0) };
     saveUser(user);
     if (user.email !== adminEmail) {
-      const result = await sb.from('customers').upsert({ id: user.id, name: user.name, email: user.email, phone: user.phone, stamps: user.stamps, guest_stamps: user.guestStamps }, { onConflict: 'id' });
-      if (result.error) throw result.error;
+      await window.blueBladeSync?.saveCustomer?.(user);
     }
     return user;
   };
