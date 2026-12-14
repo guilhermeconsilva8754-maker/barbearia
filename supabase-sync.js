@@ -15,13 +15,26 @@
   try { db = window.supabase.createClient(url, anonKey); } catch (e) { return; }
   if (!db) return;
   window.blueBladeSupabase = db;
-  window.blueBladeSync = { saveCustomer: saveCustomer, pullCustomer: pullCustomer };
+  window.blueBladeSync = { saveCustomer: saveCustomer, pullCustomer: pullCustomer, refreshCurrentCustomer: refreshCurrentCustomer, pullCustomers: pullCustomers };
 
   var LS = window.localStorage;
   var rawSetItem = Storage.prototype.setItem;
   var suppress = false;
   var timers = {};
   var lastPushed = { customers: {}, contacts: {}, bookings: {} };
+  var lastSyncError = '';
+
+  function notifySyncError(error) {
+    var message = error && error.message ? error.message : String(error || 'Erro desconhecido');
+    if (message === lastSyncError) return;
+    lastSyncError = message;
+    console.error('Blue Blade / Supabase:', error);
+    window.setTimeout(function () { lastSyncError = ''; }, 1500);
+    if (typeof window.alert === 'function') window.alert('Não foi possível salvar no Supabase: ' + message);
+  }
+  function notify(name, detail) {
+    try { window.dispatchEvent(new CustomEvent(name, { detail: detail })); } catch (e) {}
+  }
 
   function rawGet(k) { try { return LS.getItem(k); } catch (e) { return null; } }
   function parseArr(k) {
@@ -91,6 +104,7 @@
     cacheWrite('blue_blade_account', JSON.stringify(user));
     cacheWrite('blue_blade_loyalty_stamps', String(user.stamps));
     cacheWrite('blue_blade_guest_stamps', String(user.guestStamps));
+    notify('blueblade:customer-updated', user);
     return user;
   }
   function rowToUser(r) {
@@ -118,8 +132,32 @@
       try {
         var saved = await saveCustomer(rows[i]);
         lastPushed.customers[saved.email] = JSON.stringify(userToRow(saved));
-      } catch (e) { console.warn('Falha ao sincronizar cliente:', e); }
+      } catch (e) { if (rows[i].email !== 'guilherme.consilva8754@gmail.com') notifySyncError(e); }
     }
+  }
+
+  async function pullCustomers() {
+    var auth = await db.auth.getSession();
+    if (!auth.data || !auth.data.session) return [];
+    var result = await db.from('customers').select('*').order('name', { ascending: true });
+    if (result.error) throw result.error;
+    var remoteUsers = (result.data || []).map(rowToUser);
+    var current = parseArr('blue_blade_users');
+    var remoteByEmail = {};
+    remoteUsers.forEach(function (u) { remoteByEmail[u.email] = u; });
+    current.forEach(function (u) {
+      var email = String(u.email || '').toLowerCase();
+      if (email && !remoteByEmail[email]) remoteUsers.push(u);
+    });
+    cacheWrite('blue_blade_users', JSON.stringify(remoteUsers));
+    notify('blueblade:customers-updated', remoteUsers);
+    return remoteUsers;
+  }
+
+  async function refreshCurrentCustomer() {
+    var auth = await db.auth.getSession();
+    if (!auth.data || !auth.data.session || !auth.data.session.user) return null;
+    return pullCustomer(auth.data.session.user);
   }
 
   async function pushContacts() {
@@ -207,6 +245,7 @@
     cacheWrite('blue_blade_users', JSON.stringify(mergedUsers));
     cacheWrite('blue_blade_contacts', JSON.stringify(mergedContacts));
     cacheWrite('blue_blade_bookings', JSON.stringify(mergedBookings));
+    notify('blueblade:customers-updated', remoteUsers);
 
     lastPushed.customers = {};
     remoteUsers.forEach(function (u) { var r = userToRow(u); lastPushed.customers[r.email] = JSON.stringify(r); });
@@ -221,20 +260,9 @@
     return changed;
   }
 
-  var reloadingFor = null;
   async function syncNow() {
     try {
-      var changed = await pullAll();
-      if (!changed) return;
-      var h = [rawGet('blue_blade_users'), rawGet('blue_blade_contacts'), rawGet('blue_blade_bookings')].join('||');
-      var seen = null;
-      try { seen = window.sessionStorage.getItem('sb_blueblade_hash_v1'); } catch (e) {}
-      if (seen === h || reloadingFor === h) return;
-      var ae = document.activeElement;
-      if (ae && /^(INPUT|TEXTAREA|SELECT)$/.test(ae.tagName || '')) return; // nao recarrega enquanto digita
-      reloadingFor = h;
-      try { window.sessionStorage.setItem('sb_blueblade_hash_v1', h); } catch (e) {}
-      setTimeout(function () { try { window.location.reload(); } catch (e) {} }, 60);
+      await pullAll();
     } catch (e) {}
   }
 

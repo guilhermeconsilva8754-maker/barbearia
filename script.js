@@ -103,3 +103,46 @@ document.getElementById('adminUsers')?.addEventListener('click',event=>{const bu
   $('logoutButton').onclick = async () => { await sb.auth.signOut(); localStorage.removeItem(sessionKey); localStorage.removeItem(accountKey); show('contactsView', false); show('authView', true); };
   sb.auth.getSession().then(async ({ data }) => { if (!data.session?.user) return; try { const user = await syncCustomer(data.session.user); localStorage.setItem(sessionKey, '1'); localStorage.setItem(accountKey, JSON.stringify(user)); openApp(); } catch (error) { $('authMessage').textContent = error?.message || 'Não foi possível recuperar a sessão.'; } });
 })();
+
+/* Mantém o painel administrativo e o cartão do cliente ligados ao banco. */
+(() => {
+  const adminEmail = 'guilherme.consilva8754@gmail.com';
+  const adminUsers = document.getElementById('adminUsers');
+  const adminView = document.getElementById('adminView');
+  let adminLoadError = '';
+  const usersFromCache = () => { try { const list = JSON.parse(localStorage.getItem('blue_blade_users') || '[]'); return Array.isArray(list) ? list : []; } catch (e) { return []; } };
+  const renderRemoteAdmin = (remoteUsers) => {
+    if (!adminUsers) return;
+    const remote = new Map((remoteUsers || []).filter(user => user?.email).map(user => [user.email.toLowerCase(), user]));
+    const local = usersFromCache();
+    const merged = local.map(user => remote.get(String(user.email || '').toLowerCase()) || user);
+    (remoteUsers || []).forEach(user => { if (user?.email && !merged.some(item => String(item.email || '').toLowerCase() === user.email.toLowerCase())) merged.push(user); });
+    const visible = merged.filter(user => String(user.email || '').toLowerCase() !== adminEmail);
+    adminUsers.innerHTML = visible.length ? visible.map((user) => {
+      const count = Math.min(6, Number(user.stamps || 0));
+      const index = merged.indexOf(user);
+      return `<article class="admin-user-card"><div class="admin-user-head"><div class="avatar">${((user.name || user.email || '?')[0]).toUpperCase()}</div><div><h3>${safe(user.name || 'Cliente')}</h3><p>${safe(user.email)}<br>${safe(user.phone || 'Telefone não informado')}</p></div></div><div class="admin-stamps">${Array.from({length: 6}, (_, i) => `<span class="admin-stamp ${i < count ? 'filled' : ''}">${i < count ? '✓' : i === 5 ? 'GRÁTIS' : ''}</span>`).join('')}</div><div class="admin-card-footer"><span>${count}/6 assinaturas</span><button class="primary-button admin-sign" data-index="${index}" type="button">Adicionar assinatura</button></div></article>`;
+    }).join('') : '<div class="empty-state"><h3>Nenhum cliente cadastrado</h3><p>Os novos cadastros aparecerão aqui.</p></div>';
+  };
+  window.addEventListener('blueblade:customers-updated', event => { if (!adminView || !adminView.classList.contains('hidden')) renderRemoteAdmin(event.detail); });
+  window.setInterval(() => {
+    if (!adminView || adminView.classList.contains('hidden') || !window.blueBladeSync?.pullCustomers) return;
+    window.blueBladeSync.pullCustomers().catch(error => {
+      const message = error.message || String(error);
+      if (message === adminLoadError) return;
+      adminLoadError = message;
+      window.alert(`Não foi possível carregar os clientes do Supabase: ${message}`);
+      window.setTimeout(() => { adminLoadError = ''; }, 1500);
+    });
+  }, 3000);
+  const refreshCard = user => {
+    const overlay = document.getElementById('stampOverlay');
+    const message = document.getElementById('loyaltyMessage');
+    if (!overlay || !user) return;
+    const count = Math.min(6, Number(user.stamps || 0));
+    overlay.innerHTML = Array.from({length: 6}, (_, i) => `<span class="stamp stamp-${i + 1} ${i < count ? 'filled' : ''}">${i < count ? '✓' : ''}</span>`).join('');
+    if (message) message.textContent = count >= 6 ? 'Parabéns! O 6º serviço é grátis para você.' : '';
+  };
+  window.addEventListener('blueblade:customer-updated', event => refreshCard(event.detail));
+  window.setInterval(() => { if (document.getElementById('myCard') && window.blueBladeSync?.refreshCurrentCustomer) window.blueBladeSync.refreshCurrentCustomer().catch(() => {}); }, 2500);
+})();
