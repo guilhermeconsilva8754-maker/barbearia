@@ -60,6 +60,26 @@ document.getElementById('adminUsers')?.addEventListener('click',event=>{const bu
     : 'Sincronização entre aparelhos desativada. Configure o Supabase para receber clientes de outros celulares ou computadores.';
   adminUsers.parentElement.insertBefore(notice, adminUsers);
 })();
+
+/* Aviso automático pelo WhatsApp Cloud API; o link wa.me acima continua como fallback. */
+(() => {
+  const save = document.getElementById('saveSchedule'); const screen = document.getElementById('scheduleScreen');
+  if (!save || !screen) return;
+  save.addEventListener('click', async () => {
+    const base = window.SUPABASE_CONFIG?.url || '';
+    const endpoint = window.BLUE_BLADE_WHATSAPP_API_URL || (/^https:\/\//i.test(base) && !base.includes('COLE_AQUI') ? `${base.replace(/\/$/, '')}/functions/v1/whatsapp-send` : '');
+    await new Promise(resolve => setTimeout(resolve, 0)); const date = document.getElementById('scheduleDate')?.value; const time = screen.dataset.time;
+    if (!endpoint || !date || !time || !save.disabled) return;
+    let account = {}; try { account = JSON.parse(localStorage.getItem('blue_blade_account') || '{}'); } catch (_) {}
+    const services = [...document.querySelectorAll('.selected-service')].map(item => item.textContent.replace('×', '').trim()).filter(Boolean).join(', ') || 'Serviço selecionado';
+    let accessToken = ''; try { accessToken = (await window.blueBladeSupabase?.auth.getSession())?.data?.session?.access_token || ''; } catch (_) {}
+    try {
+      const response = await fetch(endpoint, { method: 'POST', headers: { 'Content-Type': 'application/json', apikey: window.SUPABASE_CONFIG?.anonKey || '', Authorization: `Bearer ${accessToken}` }, body: JSON.stringify({ customer: account, booking: { date, time, services } }) });
+      const result = await response.json().catch(() => ({})); if (!response.ok) throw new Error(result.error || 'Falha ao enviar aviso.');
+      const status = document.getElementById('scheduleStatus'); if (status) status.textContent += result.customerSent ? ' Avisos enviados pelo WhatsApp.' : ' Aviso enviado para a barbearia pelo WhatsApp.';
+    } catch (error) { console.warn('WhatsApp Cloud API:', error.message || error); }
+  });
+})();
 (() => { const save=document.getElementById('saveSchedule'),date=document.getElementById('scheduleDate'),status=document.getElementById('scheduleStatus'); if(!save||!date||!status)return; save.addEventListener('click',()=>setTimeout(()=>{if(save.disabled&&date.value)status.textContent=`Horário reservado: ${date.value.split('-').reverse().join('/')} — aviso enviado para o WhatsApp.`},0))})();
 /* Supabase Auth integration. */
 (() => {
@@ -145,4 +165,24 @@ document.getElementById('adminUsers')?.addEventListener('click',event=>{const bu
   };
   window.addEventListener('blueblade:customer-updated', event => refreshCard(event.detail));
   window.setInterval(() => { if (document.getElementById('myCard') && window.blueBladeSync?.refreshCurrentCustomer) window.blueBladeSync.refreshCurrentCustomer().catch(() => {}); }, 2500);
+})();
+
+/* Aviso automático pelo WhatsApp Cloud API; o link wa.me continua como fallback. */
+(() => {
+  const save = document.getElementById('saveSchedule'); const screen = document.getElementById('scheduleScreen');
+  if (!save || !screen) return;
+  save.addEventListener('click', async () => {
+    const base = window.SUPABASE_CONFIG?.url || '';
+    const endpoint = window.BLUE_BLADE_WHATSAPP_API_URL || (/^https:\/\//i.test(base) && !base.includes('COLE_AQUI') ? `${base.replace(/\/$/, '')}/functions/v1/whatsapp-send` : '');
+    await new Promise(resolve => setTimeout(resolve, 0)); const date = document.getElementById('scheduleDate')?.value; const time = screen.dataset.time;
+    if (!endpoint || !date || !time || !save.disabled) return;
+    let account = {}; try { account = JSON.parse(localStorage.getItem('blue_blade_account') || '{}'); } catch (_) {}
+    const services = [...document.querySelectorAll('.selected-service')].map(item => item.textContent.replace('×', '').trim()).filter(Boolean).join(', ') || 'Serviço selecionado';
+    let accessToken = ''; try { accessToken = (await window.blueBladeSupabase?.auth.getSession())?.data?.session?.access_token || ''; } catch (_) {}
+    try {
+      const response = await fetch(endpoint, { method: 'POST', headers: { 'Content-Type': 'application/json', apikey: window.SUPABASE_CONFIG?.anonKey || '', Authorization: `Bearer ${accessToken}` }, body: JSON.stringify({ customer: account, booking: { date, time, services } }) });
+      const result = await response.json().catch(() => ({})); if (!response.ok) throw new Error(result.error || 'Falha ao enviar aviso.');
+      const status = document.getElementById('scheduleStatus'); if (status) status.textContent += result.customerSent ? ' Avisos enviados pelo WhatsApp.' : ' Aviso enviado para a barbearia pelo WhatsApp.';
+    } catch (error) { console.warn('WhatsApp Cloud API:', error.message || error); }
+  });
 })();
