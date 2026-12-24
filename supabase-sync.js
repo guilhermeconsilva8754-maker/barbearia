@@ -15,11 +15,14 @@
   try { db = window.supabase.createClient(url, anonKey); } catch (e) { return; }
   if (!db) return;
   window.blueBladeSupabase = db;
-  window.blueBladeSync = { saveCustomer: saveCustomer, pullCustomer: pullCustomer, refreshCurrentCustomer: refreshCurrentCustomer, pullCustomers: pullCustomers };
+  window.blueBladeSync = { saveCustomer: saveCustomer, pullCustomer: pullCustomer, refreshCurrentCustomer: refreshCurrentCustomer, pullCustomers: pullCustomers, pause: function () { syncPaused++; }, resume: function () { syncPaused = Math.max(0, syncPaused - 1); }, persistCustomer: persistCustomer };
 
   var LS = window.localStorage;
   var rawSetItem = Storage.prototype.setItem;
   var suppress = false;
+  var syncPaused = 0;
+  var localWritePending = false;
+  var localWriteVersion = 0;
   var timers = {};
   var lastPushed = { customers: {}, contacts: {}, bookings: {} };
   var lastSyncError = '';
@@ -88,6 +91,33 @@
     return rowToUser(inserted.data);
   }
 
+  async function persistCustomer(user) {
+    syncPaused++;
+    try {
+      var saved = await saveCustomer(user);
+      var users = parseArr('blue_blade_users');
+      var email = String(saved.email || '').toLowerCase();
+      var replaced = false;
+      users = users.map(function (item) {
+        if (String(item.email || '').toLowerCase() !== email) return item;
+        replaced = true;
+        return saved;
+      });
+      if (!replaced) users.push(saved);
+      cacheWrite('blue_blade_users', JSON.stringify(users));
+      var account = parseObj('blue_blade_account');
+      if (account && String(account.email || '').toLowerCase() === email) {
+        cacheWrite('blue_blade_account', JSON.stringify(saved));
+        cacheWrite('blue_blade_loyalty_stamps', String(saved.stamps));
+        cacheWrite('blue_blade_guest_stamps', String(saved.guestStamps));
+      }
+      notify('blueblade:customers-updated', users);
+      return saved;
+    } finally {
+      syncPaused = Math.max(0, syncPaused - 1);
+    }
+  }
+
   async function pullCustomer(authUser) {
     var email = String(authUser && authUser.email || '').toLowerCase();
     var result = authUser && authUser.id
@@ -137,10 +167,12 @@
   }
 
   async function pullCustomers() {
+    if (syncPaused || localWritePending) return parseArr('blue_blade_users');
     var auth = await db.auth.getSession();
     if (!auth.data || !auth.data.session) return [];
-    var result = await db.from('customers').select('*').order('name', { ascending: true });
+    var result = await db.from('customers').select('*').order('email', { ascending: true });
     if (result.error) throw result.error;
+    if (syncPaused || localWritePending) return parseArr('blue_blade_users');
     var remoteUsers = (result.data || []).map(rowToUser);
     var current = parseArr('blue_blade_users');
     var remoteByEmail = {};
@@ -155,6 +187,7 @@
   }
 
   async function refreshCurrentCustomer() {
+    if (syncPaused || localWritePending) return null;
     var auth = await db.auth.getSession();
     if (!auth.data || !auth.data.session || !auth.data.session.user) return null;
     return pullCustomer(auth.data.session.user);
@@ -191,12 +224,14 @@
   }
 
   async function pullAll() {
+    if (syncPaused || localWritePending) return false;
     var auth = await db.auth.getSession();
     if (!auth.data || !auth.data.session) return false;
-    var cust = await db.from('customers').select('*');
+    var cust = await db.from('customers').select('*').order('email', { ascending: true });
     if (cust.error || !cust.data) return false;
     var cont = await db.from('contacts').select('*');
     var book = await db.from('bookings').select('*');
+    if (syncPaused || localWritePending) return false;
 
     var remoteUsers = cust.data.map(rowToUser);
     var localUsers = parseArr('blue_blade_users');
@@ -270,11 +305,22 @@
   Storage.prototype.setItem = function (k, v) {
     var r = rawSetItem.apply(this, arguments);
     if (!suppress && watched[k]) {
+      if (k === 'blue_blade_users' || k === 'blue_blade_account') {
+        localWritePending = true;
+        localWriteVersion++;
+      }
       if (k === 'blue_blade_users' || k === 'blue_blade_account') debounce('u', pushUsers);
       if (k === 'blue_blade_contacts') debounce('c', pushContacts);
       if (k === 'blue_blade_bookings') debounce('b', pushBookings);
     }
     return r;
+  };
+
+  var originalPushUsers = pushUsers;
+  pushUsers = async function () {
+    var version = localWriteVersion;
+    try { return await originalPushUsers(); }
+    finally { if (version === localWriteVersion) localWritePending = false; }
   };
 
   syncNow();

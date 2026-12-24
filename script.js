@@ -80,6 +80,58 @@ document.getElementById('adminUsers')?.addEventListener('click',event=>{const bu
     } catch (error) { console.warn('WhatsApp Cloud API:', error.message || error); }
   });
 })();
+
+/* As mutações administrativas aguardam a confirmação do Supabase antes de
+   permitir qualquer leitura automática novamente. */
+(() => {
+  const adminUsers = document.getElementById('adminUsers');
+  if (!adminUsers) return;
+  const getUsers = () => {
+    try { const value = JSON.parse(localStorage.getItem('blue_blade_users') || '[]'); return Array.isArray(value) ? value : []; }
+    catch (_) { return []; }
+  };
+  const saveUsers = list => localStorage.setItem('blue_blade_users', JSON.stringify(list));
+  const updateCard = (button, user) => {
+    const card = button.closest('.admin-user-card');
+    if (!card) return;
+    const mainCount = card.querySelector('.admin-card-footer span');
+    if (mainCount) mainCount.textContent = `${Math.min(6, Number(user.stamps || 0))}/6 assinaturas`;
+    const guestCount = card.querySelector('.admin-guest-title strong');
+    if (guestCount) guestCount.textContent = `${Math.min(3, Number(user.guestStamps || 0))}/3`;
+  };
+  const persist = async (button, user) => {
+    button.disabled = true;
+    try {
+      const persistCustomer = window.blueBladeSync?.persistCustomer;
+      if (!persistCustomer) throw new Error('Sincronização com o Supabase indisponível.');
+      const saved = await persistCustomer(user);
+      if (saved) Object.assign(user, saved);
+      saveUsers(getUsers().map(item => item.email === user.email ? user : item));
+      updateCard(button, user);
+    } catch (error) {
+      alert(error?.message || 'Não foi possível salvar a alteração no Supabase.');
+    } finally { button.disabled = false; }
+  };
+  document.addEventListener('click', event => {
+    const button = event.target.closest?.('#adminUsers .admin-sign, #adminUsers .admin-guest-sign, #adminUsers .admin-clear');
+    if (!button) return;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    if (button.classList.contains('admin-clear') && !confirm('Apagar todas as assinaturas deste cartão?')) return;
+    const list = getUsers();
+    const user = list[Number(button.dataset.index)];
+    if (!user) return;
+    if (button.classList.contains('admin-clear')) { user.stamps = 0; user.guestStamps = 0; }
+    else if (button.classList.contains('admin-guest-sign')) user.guestStamps = Math.min(3, Number(user.guestStamps || 0) + 1);
+    else user.stamps = Math.min(6, Number(user.stamps || 0) + 1);
+    saveUsers(list);
+    if (getAccount()?.email === user.email) {
+      localStorage.setItem('blue_blade_loyalty_stamps', String(user.stamps || 0));
+      localStorage.setItem('blue_blade_guest_stamps', String(user.guestStamps || 0));
+    }
+    persist(button, user);
+  }, true);
+})();
 (() => { const save=document.getElementById('saveSchedule'),date=document.getElementById('scheduleDate'),status=document.getElementById('scheduleStatus'); if(!save||!date||!status)return; save.addEventListener('click',()=>setTimeout(()=>{if(save.disabled&&date.value)status.textContent=`Horário reservado: ${date.value.split('-').reverse().join('/')} — aviso enviado para o WhatsApp.`},0))})();
 /* Supabase Auth integration. */
 (() => {
