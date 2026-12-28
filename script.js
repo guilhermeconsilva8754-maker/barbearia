@@ -266,7 +266,7 @@ if (localStorage.getItem(sessionKey) && getAccount()) openApp();
       "Você pode pagar pessoalmente no salão e manter este horário reservado.";
   pixKey?.remove();
   if (confirmButton) {
-    confirmButton.innerHTML = "Pagar no salão e deixar agendado <span>✓</span>";
+    confirmButton.innerHTML = "Finalizar e agendar <span>✓</span>";
     confirmButton.addEventListener("click", () => {
       if (status)
         status.textContent =
@@ -706,7 +706,7 @@ document
   pixKey?.remove();
   if (confirmButton) {
     confirmButton.innerHTML =
-      "Pagar no salao e deixar agendado <span>✓</span>";
+      "Finalizar e agendar <span>✓</span>";
     confirmButton.addEventListener("click", () => {
       if (status)
         status.textContent =
