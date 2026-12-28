@@ -1390,8 +1390,20 @@ document.getElementById("adminUsers")?.addEventListener("click", (event) => {
       if (!deleteCustomer)
         throw new Error("Sincronização com o Supabase indisponível.");
       await deleteCustomer(user);
-      const nextUsers = list.filter((item) => item.email !== user.email);
+      const email = String(user.email || "").toLowerCase();
+      const nextUsers = list.filter(
+        (item) => String(item.email || "").toLowerCase() !== email,
+      );
       localStorage.setItem("blue_blade_users", JSON.stringify(nextUsers));
+      let account = null;
+      try {
+        account = JSON.parse(localStorage.getItem("blue_blade_account") || "null");
+      } catch (_) {}
+      if (account && String(account.email || "").toLowerCase() === email) {
+        localStorage.removeItem("blue_blade_account");
+        localStorage.removeItem("blue_blade_loyalty_stamps");
+        localStorage.removeItem("blue_blade_guest_stamps");
+      }
       button.closest(".admin-user-card")?.remove();
       window.dispatchEvent(
         new CustomEvent("blueblade:customers-updated", {

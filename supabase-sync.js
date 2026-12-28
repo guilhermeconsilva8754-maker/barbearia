@@ -50,6 +50,11 @@
     try { rawSetItem.call(LS, k, v); } catch (e) {}
     suppress = false;
   }
+  function cacheRemove(k) {
+    suppress = true;
+    try { LS.removeItem(k); } catch (e) {}
+    suppress = false;
+  }
   function debounce(name, fn) {
     clearTimeout(timers[name]);
     timers[name] = setTimeout(function () {
@@ -109,13 +114,36 @@
   }
 
   async function deleteCustomer(user) {
-    var auth = await db.auth.getSession();
-    if (!auth.data || !auth.data.session) throw new Error('Sessão Supabase não encontrada.');
-    var email = String(user && user.email || '').trim().toLowerCase();
-    if (!email) throw new Error('Cliente sem e-mail.');
-    var deleted = await db.from('customers').delete().eq('email', email);
-    if (deleted.error) throw deleted.error;
-    return true;
+    syncPaused++;
+    try {
+      var auth = await db.auth.getSession();
+      if (!auth.data || !auth.data.session) throw new Error('Sessão Supabase não encontrada.');
+      var email = String(user && user.email || '').trim().toLowerCase();
+      if (!email) throw new Error('Cliente sem e-mail.');
+      var id = String(user && user.id || '').trim();
+      var uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+      if (uuid.test(id)) {
+        var deletedById = await db.from('customers').delete().eq('id', id);
+        if (deletedById.error) throw deletedById.error;
+      }
+      var deletedByEmail = await db.from('customers').delete().eq('email', email);
+      if (deletedByEmail.error) throw deletedByEmail.error;
+
+      var users = parseArr('blue_blade_users').filter(function (item) {
+        return String(item.email || '').toLowerCase() !== email;
+      });
+      cacheWrite('blue_blade_users', JSON.stringify(users));
+      var account = parseObj('blue_blade_account');
+      if (account && String(account.email || '').toLowerCase() === email) {
+        cacheRemove('blue_blade_account');
+        cacheRemove('blue_blade_loyalty_stamps');
+        cacheRemove('blue_blade_guest_stamps');
+      }
+      notify('blueblade:customers-updated', users);
+      return true;
+    } finally {
+      syncPaused = Math.max(0, syncPaused - 1);
+    }
   }
 
   async function persistCustomer(user) {
