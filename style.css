@@ -35,3 +35,4 @@
 .time-slot{min-height:54px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px}.time-slot small{font-size:9px;font-weight:normal}.time-slot.reserved{background:#eef0f4;border-color:#d7dbe3;color:#8b909c;cursor:not-allowed;opacity:.8}.time-slot.reserved small{color:#9b5360}
 .payment-content{grid-template-columns:1fr}.payment-content .pix-image{display:none}
 .payment-today-button{width:100%;justify-content:center;margin-top:10px}.payment-choice-note{text-align:center;color:var(--muted);font-size:12px;margin:10px 0 0}
+.admin-delete-card{color:#a84545;border-color:#e3bcbc;background:#fff;font-size:10px;padding:9px 11px;margin-left:8px}

@@ -1343,6 +1343,69 @@ document.getElementById("adminUsers")?.addEventListener("click", (event) => {
 })();
 
 (() => {
+  const adminUsers = document.getElementById("adminUsers");
+  if (!adminUsers) return;
+
+  const addDeleteButtons = () => {
+    adminUsers.querySelectorAll(".admin-user-card").forEach((card) => {
+      if (card.querySelector(".admin-delete-card")) return;
+      const source = card.querySelector(".admin-sign");
+      if (!source) return;
+      const button = document.createElement("button");
+      button.className = "outline-button admin-delete-card";
+      button.type = "button";
+      button.dataset.index = source.dataset.index;
+      button.textContent = "Excluir cartão";
+      card.querySelector(".admin-card-footer")?.appendChild(button);
+    });
+  };
+
+  new MutationObserver(addDeleteButtons).observe(adminUsers, {
+    childList: true,
+    subtree: true,
+  });
+  addDeleteButtons();
+
+  adminUsers.addEventListener("click", async (event) => {
+    const button = event.target.closest?.(".admin-delete-card");
+    if (!button) return;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    if (!confirm("Tem certeza que deseja excluir este cartão?")) return;
+
+    const list = (() => {
+      try {
+        const value = JSON.parse(localStorage.getItem("blue_blade_users") || "[]");
+        return Array.isArray(value) ? value : [];
+      } catch (_) {
+        return [];
+      }
+    })();
+    const user = list[Number(button.dataset.index)];
+    if (!user) return;
+
+    button.disabled = true;
+    try {
+      const deleteCustomer = window.blueBladeSync?.deleteCustomer;
+      if (!deleteCustomer)
+        throw new Error("Sincronização com o Supabase indisponível.");
+      await deleteCustomer(user);
+      const nextUsers = list.filter((item) => item.email !== user.email);
+      localStorage.setItem("blue_blade_users", JSON.stringify(nextUsers));
+      button.closest(".admin-user-card")?.remove();
+      window.dispatchEvent(
+        new CustomEvent("blueblade:customers-updated", {
+          detail: nextUsers,
+        }),
+      );
+    } catch (error) {
+      button.disabled = false;
+      alert(error?.message || "Não foi possível excluir o cartão.");
+    }
+  });
+})();
+
+(() => {
   const button = document.getElementById("confirmPix");
   if (!button) return;
 
@@ -1416,7 +1479,9 @@ document.getElementById("adminUsers")?.addEventListener("click", (event) => {
   const persist = async (button, user) => {
     button.disabled = true;
     try {
-      const persistCustomer = window.blueBladeSync?.persistCustomer;
+      const persistCustomer =
+        window.blueBladeSync?.updateCustomerStamps ||
+        window.blueBladeSync?.persistCustomer;
       if (!persistCustomer)
         throw new Error("Sincronização com o Supabase indisponível.");
       const saved = await persistCustomer(user);

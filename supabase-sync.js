@@ -15,7 +15,7 @@
   try { db = window.supabase.createClient(url, anonKey); } catch (e) { return; }
   if (!db) return;
   window.blueBladeSupabase = db;
-  window.blueBladeSync = { saveCustomer: saveCustomer, pullCustomer: pullCustomer, refreshCurrentCustomer: refreshCurrentCustomer, pullCustomers: pullCustomers, pause: function () { syncPaused++; }, resume: function () { syncPaused = Math.max(0, syncPaused - 1); }, persistCustomer: persistCustomer };
+  window.blueBladeSync = { saveCustomer: saveCustomer, updateCustomerStamps: updateCustomerStamps, deleteCustomer: deleteCustomer, pullCustomer: pullCustomer, refreshCurrentCustomer: refreshCurrentCustomer, pullCustomers: pullCustomers, pause: function () { syncPaused++; }, resume: function () { syncPaused = Math.max(0, syncPaused - 1); }, persistCustomer: persistCustomer };
 
   var LS = window.localStorage;
   var rawSetItem = Storage.prototype.setItem;
@@ -89,6 +89,33 @@
     var inserted = await db.from('customers').upsert(row, { onConflict: 'id' }).select('*').single();
     if (inserted.error) throw inserted.error;
     return rowToUser(inserted.data);
+  }
+
+  async function updateCustomerStamps(user) {
+    var auth = await db.auth.getSession();
+    if (!auth.data || !auth.data.session) throw new Error('Sessão Supabase não encontrada.');
+    var email = String(user && user.email || '').trim().toLowerCase();
+    if (!email) throw new Error('Cliente sem e-mail.');
+    var existing = await db.from('customers').select('id').eq('email', email).maybeSingle();
+    if (existing.error) throw existing.error;
+    if (!existing.data || !existing.data.id) throw new Error('Cliente não encontrado no Supabase.');
+    var updated = await db.from('customers')
+      .update({ stamps: Number(user.stamps || 0), guest_stamps: Number(user.guestStamps != null ? user.guestStamps : user.guest_stamps || 0) })
+      .eq('email', email)
+      .select('*')
+      .single();
+    if (updated.error) throw updated.error;
+    return rowToUser(updated.data);
+  }
+
+  async function deleteCustomer(user) {
+    var auth = await db.auth.getSession();
+    if (!auth.data || !auth.data.session) throw new Error('Sessão Supabase não encontrada.');
+    var email = String(user && user.email || '').trim().toLowerCase();
+    if (!email) throw new Error('Cliente sem e-mail.');
+    var deleted = await db.from('customers').delete().eq('email', email);
+    if (deleted.error) throw deleted.error;
+    return true;
   }
 
   async function persistCustomer(user) {
