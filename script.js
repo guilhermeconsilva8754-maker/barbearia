@@ -264,7 +264,7 @@ if (localStorage.getItem(sessionKey) && getAccount()) openApp();
   if (description)
     description.textContent =
       "Você pode pagar pessoalmente no salão e manter este horário reservado.";
-  pixKey?.remove();
+  // Mantém somente a chave Pix; o QR Code permanece removido.
   if (confirmButton) {
     confirmButton.innerHTML = "Finalizar e agendar <span>✓</span>";
     confirmButton.addEventListener("click", () => {
@@ -703,7 +703,7 @@ document
   if (description)
     description.textContent =
       "Voce pode pagar pessoalmente no salao e manter este horario reservado.";
-  pixKey?.remove();
+  // Mantém somente a chave Pix; o QR Code permanece removido.
   if (confirmButton) {
     confirmButton.innerHTML =
       "Finalizar e agendar <span>✓</span>";
