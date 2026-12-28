@@ -702,7 +702,7 @@ document
   if (title) title.textContent = "Pague na barbearia";
   if (description)
     description.textContent =
-      "Voce pode pagar pessoalmente no salao e manter este horario reservado.";
+      "Pague 40% para agendar o seu horario.";
   // Mantém somente a chave Pix; o QR Code permanece removido.
   if (confirmButton) {
     confirmButton.innerHTML =
