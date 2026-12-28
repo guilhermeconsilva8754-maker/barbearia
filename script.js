@@ -259,8 +259,8 @@ if (localStorage.getItem(sessionKey) && getAccount()) openApp();
   if (headerText)
     headerText.textContent =
       "Seu horário já fica agendado. Escolha como deseja confirmar o atendimento.";
-  if (label) label.textContent = "PAGAMENTO NO SALÃO";
-  if (title) title.textContent = "Pague na barbearia";
+  if (label) label.textContent = "PAGAMENTO";
+  if (title) title.textContent = "Pague";
   if (description)
     description.textContent =
       "Você pode pagar pessoalmente no salão e manter este horário reservado.";
@@ -698,8 +698,8 @@ document
   if (headerText)
     headerText.textContent =
       "Seu horario ja fica agendado. Escolha como deseja confirmar o atendimento.";
-  if (label) label.textContent = "PAGAMENTO NO SALAO";
-  if (title) title.textContent = "Pague na barbearia";
+  if (label) label.textContent = "PAGAMENTO";
+  if (title) title.textContent = "Pague";
   if (description)
     description.textContent =
       "Pague 40% para agendar o seu horario.";
