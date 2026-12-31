@@ -447,6 +447,7 @@ if (localStorage.getItem(sessionKey) && getAccount()) openApp();
       document.querySelector(".site-hero").classList.add("hidden");
       document.querySelector(".prices-section").classList.add("hidden");
       document.querySelector(".agenda-section").classList.add("hidden");
+      document.getElementById("myCard")?.classList.add("hidden");
       calculator.classList.add("hidden");
       screen.classList.remove("hidden");
       document.getElementById("screenFull").textContent = money(value);
@@ -462,6 +463,7 @@ if (localStorage.getItem(sessionKey) && getAccount()) openApp();
     document.querySelector(".site-hero").classList.remove("hidden");
     document.querySelector(".prices-section").classList.remove("hidden");
     document.querySelector(".agenda-section").classList.remove("hidden");
+    document.getElementById("myCard")?.classList.remove("hidden");
     calculator.classList.remove("hidden");
   };
   document.getElementById("copyPix").onclick = async () => {
@@ -768,15 +770,16 @@ document.getElementById("adminUsers")?.addEventListener("click", (event) => {
 (() => {
   const card = document.querySelector(".loyalty-card"),
     agenda = document.getElementById("agenda"),
+    prices = document.getElementById("prices"),
     nav = document.querySelector(".site-nav");
-  if (!card || !agenda) return;
+  if (!card || !agenda || !prices) return;
   const section = document.createElement("section");
   section.id = "myCard";
   section.className = "my-card-section";
   section.innerHTML =
     '<div class="my-card-heading"><p class="eyebrow">FIDELIDADE BLUE BLADE</p><h2>Meu cartão</h2><p class="muted">Acompanhe suas assinaturas. Somente o administrador pode preencher os quadros.</p></div><div class="my-card-holder"></div>';
   section.querySelector(".my-card-holder").appendChild(card);
-  agenda.parentNode.insertBefore(section, agenda);
+  agenda.parentNode.insertBefore(section, prices);
   if (nav && !nav.querySelector('[href="#myCard"]')) {
     const link = document.createElement("a");
     link.href = "#myCard";
