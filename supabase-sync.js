@@ -26,6 +26,24 @@
   var timers = {};
   var lastPushed = { customers: {}, contacts: {}, bookings: {} };
   var lastSyncError = '';
+  var deletedKey = 'blue_blade_deleted_customers';
+
+  function customerIdentity(user) {
+    return String(user && (user.id || user.email) || '').trim().toLowerCase();
+  }
+  function deletedIds() { return parseArr(deletedKey).map(function (id) { return String(id).toLowerCase(); }); }
+  function isDeleted(user) {
+    var ids = deletedIds();
+    return ids.indexOf(customerIdentity(user)) >= 0 ||
+      ids.indexOf(String(user && user.email || '').trim().toLowerCase()) >= 0;
+  }
+  function sortCustomers(users) {
+    return users.slice().sort(function (a, b) {
+      var aDate = Date.parse(a && a.created_at || '') || Number.MAX_SAFE_INTEGER;
+      var bDate = Date.parse(b && b.created_at || '') || Number.MAX_SAFE_INTEGER;
+      return aDate - bDate || customerIdentity(a).localeCompare(customerIdentity(b));
+    });
+  }
 
   function notifySyncError(error) {
     var message = error && error.message ? error.message : String(error || 'Erro desconhecido');
@@ -71,6 +89,7 @@
   }
 
   async function saveCustomer(user) {
+    if (isDeleted(user)) throw new Error('Este cartÃ£o foi excluÃ­do e nÃ£o pode ser sincronizado novamente.');
     var auth = await db.auth.getSession();
     if (!auth.data || !auth.data.session) throw new Error('Sessão Supabase não encontrada.');
     var email = String(user && user.email || '').trim().toLowerCase();
@@ -101,12 +120,16 @@
     if (!auth.data || !auth.data.session) throw new Error('Sessão Supabase não encontrada.');
     var email = String(user && user.email || '').trim().toLowerCase();
     if (!email) throw new Error('Cliente sem e-mail.');
-    var existing = await db.from('customers').select('id').eq('email', email).maybeSingle();
+    var customerId = String(user && user.id || '').trim();
+    var uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+    var existing = uuid.test(customerId)
+      ? await db.from('customers').select('id').eq('id', customerId).maybeSingle()
+      : await db.from('customers').select('id').eq('email', email).maybeSingle();
     if (existing.error) throw existing.error;
     if (!existing.data || !existing.data.id) throw new Error('Cliente não encontrado no Supabase.');
     var updated = await db.from('customers')
       .update({ stamps: Number(user.stamps || 0), guest_stamps: Number(user.guestStamps != null ? user.guestStamps : user.guest_stamps || 0) })
-      .eq('email', email)
+      .eq('id', existing.data.id)
       .select('*')
       .single();
     if (updated.error) throw updated.error;
@@ -119,20 +142,28 @@
       var auth = await db.auth.getSession();
       if (!auth.data || !auth.data.session) throw new Error('Sessão Supabase não encontrada.');
       var email = String(user && user.email || '').trim().toLowerCase();
-      if (!email) throw new Error('Cliente sem e-mail.');
       var id = String(user && user.id || '').trim();
       var uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
       if (uuid.test(id)) {
         var deletedById = await db.from('customers').delete().eq('id', id);
         if (deletedById.error) throw deletedById.error;
       }
-      var deletedByEmail = await db.from('customers').delete().eq('email', email);
-      if (deletedByEmail.error) throw deletedByEmail.error;
+      if (email) {
+        var deletedByEmail = await db.from('customers').delete().eq('email', email);
+        if (deletedByEmail.error) throw deletedByEmail.error;
+      } else if (!uuid.test(id)) throw new Error('Cliente sem ID ou e-mail.');
+
+      var tombstones = deletedIds();
+      [customerIdentity(user), email].filter(Boolean).forEach(function (identity) {
+        if (tombstones.indexOf(identity) < 0) tombstones.push(identity);
+      });
+      cacheWrite(deletedKey, JSON.stringify(tombstones));
 
       var users = parseArr('blue_blade_users').filter(function (item) {
-        return String(item.email || '').toLowerCase() !== email;
+        return customerIdentity(item) !== customerIdentity(user) &&
+          String(item.email || '').toLowerCase() !== email;
       });
-      cacheWrite('blue_blade_users', JSON.stringify(users));
+      cacheWrite('blue_blade_users', JSON.stringify(sortCustomers(users)));
       var account = parseObj('blue_blade_account');
       if (account && String(account.email || '').toLowerCase() === email) {
         cacheRemove('blue_blade_account');
@@ -147,6 +178,7 @@
   }
 
   async function persistCustomer(user) {
+    if (isDeleted(user)) throw new Error('Este cartÃ£o foi excluÃ­do e nÃ£o pode ser sincronizado novamente.');
     syncPaused++;
     try {
       var saved = await saveCustomer(user);
@@ -159,7 +191,7 @@
         return saved;
       });
       if (!replaced) users.push(saved);
-      cacheWrite('blue_blade_users', JSON.stringify(users));
+      cacheWrite('blue_blade_users', JSON.stringify(sortCustomers(users)));
       var account = parseObj('blue_blade_account');
       if (account && String(account.email || '').toLowerCase() === email) {
         cacheWrite('blue_blade_account', JSON.stringify(saved));
@@ -175,6 +207,7 @@
 
   async function pullCustomer(authUser) {
     var email = String(authUser && authUser.email || '').toLowerCase();
+    if (isDeleted(authUser)) return null;
     var result = authUser && authUser.id
       ? await db.from('customers').select('*').eq('id', authUser.id).maybeSingle()
       : await db.from('customers').select('*').eq('email', email).maybeSingle();
@@ -185,7 +218,7 @@
     var user = rowToUser(result.data);
     var users = parseArr('blue_blade_users').filter(function (u) { return String(u.email || '').toLowerCase() !== user.email; });
     users.push(user);
-    cacheWrite('blue_blade_users', JSON.stringify(users));
+    cacheWrite('blue_blade_users', JSON.stringify(sortCustomers(users)));
     cacheWrite('blue_blade_account', JSON.stringify(user));
     cacheWrite('blue_blade_loyalty_stamps', String(user.stamps));
     cacheWrite('blue_blade_guest_stamps', String(user.guestStamps));
@@ -196,7 +229,7 @@
     return {
       id: r.id || '',
       name: r.name || '', email: String(r.email || '').toLowerCase(), phone: r.phone || '',
-      stamps: Number(r.stamps || 0), guestStamps: Number(r.guest_stamps || 0)
+      stamps: Number(r.stamps || 0), guestStamps: Number(r.guest_stamps || 0), created_at: r.created_at || ''
     };
   }
   function bookingId(b) { return String(b.date) + '|' + String(b.time) + '|' + String(b.email || ''); }
@@ -209,9 +242,9 @@
   async function pushUsers() {
     var auth = await db.auth.getSession();
     if (!auth.data || !auth.data.session) return;
-    var users = parseArr('blue_blade_users');
+    var users = parseArr('blue_blade_users').filter(function (user) { return !isDeleted(user); });
     var acc = parseObj('blue_blade_account');
-    if (acc && acc.email && !users.some(function (u) { return u.email === acc.email; })) users.push(acc);
+    if (acc && acc.email && !isDeleted(acc) && !users.some(function (u) { return u.email === acc.email; })) users.push(acc);
     var rows = users.map(userToRow).filter(function (r) { return r.email; });
     for (var i = 0; i < rows.length; i++) {
       try {
@@ -225,18 +258,18 @@
     if (syncPaused || localWritePending) return parseArr('blue_blade_users');
     var auth = await db.auth.getSession();
     if (!auth.data || !auth.data.session) return [];
-    var result = await db.from('customers').select('*').order('email', { ascending: true });
+    var result = await db.from('customers').select('*').order('created_at', { ascending: true });
     if (result.error) throw result.error;
     if (syncPaused || localWritePending) return parseArr('blue_blade_users');
-    var remoteUsers = (result.data || []).map(rowToUser);
-    var current = parseArr('blue_blade_users');
+    var remoteUsers = sortCustomers((result.data || []).map(rowToUser).filter(function (user) { return !isDeleted(user); }));
+    var current = parseArr('blue_blade_users').filter(function (user) { return !isDeleted(user); });
     var remoteByEmail = {};
     remoteUsers.forEach(function (u) { remoteByEmail[u.email] = u; });
     current.forEach(function (u) {
       var email = String(u.email || '').toLowerCase();
       if (email && !remoteByEmail[email]) remoteUsers.push(u);
     });
-    cacheWrite('blue_blade_users', JSON.stringify(remoteUsers));
+    cacheWrite('blue_blade_users', JSON.stringify(sortCustomers(remoteUsers)));
     notify('blueblade:customers-updated', remoteUsers);
     return remoteUsers;
   }
@@ -282,16 +315,16 @@
     if (syncPaused || localWritePending) return false;
     var auth = await db.auth.getSession();
     if (!auth.data || !auth.data.session) return false;
-    var cust = await db.from('customers').select('*').order('email', { ascending: true });
+    var cust = await db.from('customers').select('*').order('created_at', { ascending: true });
     if (cust.error || !cust.data) return false;
     var cont = await db.from('contacts').select('*');
     var book = await db.from('bookings').select('*');
     if (syncPaused || localWritePending) return false;
 
-    var remoteUsers = cust.data.map(rowToUser);
-    var localUsers = parseArr('blue_blade_users');
+    var remoteUsers = cust.data.map(rowToUser).filter(function (user) { return !isDeleted(user); });
+    var localUsers = parseArr('blue_blade_users').filter(function (user) { return !isDeleted(user); });
     var acc = parseObj('blue_blade_account');
-    if (acc && acc.email &&
+    if (acc && acc.email && !isDeleted(acc) &&
         !localUsers.some(function (u) { return u.email === acc.email; }) &&
         !remoteUsers.some(function (u) { return u.email === acc.email; })) {
       localUsers.push(acc);
@@ -302,7 +335,7 @@
       var k = String(u.email || '').toLowerCase();
       if (k && !userMap[k]) userMap[k] = u;
     });
-    var mergedUsers = Object.keys(userMap).sort().map(function (k) { return userMap[k]; });
+    var mergedUsers = sortCustomers(Object.keys(userMap).map(function (k) { return userMap[k]; }));
 
     var contactMap = {};
     (cont.data || []).forEach(function (r) {
@@ -358,7 +391,10 @@
 
   var watched = { blue_blade_users: 1, blue_blade_account: 1, blue_blade_contacts: 1, blue_blade_bookings: 1 };
   Storage.prototype.setItem = function (k, v) {
-    var r = rawSetItem.apply(this, arguments);
+    if (k === 'blue_blade_users') {
+      try { var parsedUsers = JSON.parse(v); if (Array.isArray(parsedUsers)) v = JSON.stringify(sortCustomers(parsedUsers)); } catch (e) {}
+    }
+    var r = rawSetItem.call(this, k, v);
     if (!suppress && watched[k]) {
       if (k === 'blue_blade_users' || k === 'blue_blade_account') {
         localWritePending = true;

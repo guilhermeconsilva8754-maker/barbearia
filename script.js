@@ -4,6 +4,7 @@ const accountKey = "blue_blade_account",
 let editingId = null,
   isLogin = true;
 const $ = (id) => document.getElementById(id),
+  customerIdentity = (user) => String(user?.id || user?.email || "").trim().toLowerCase(),
   getAccount = () => {
     try {
       return JSON.parse(localStorage.getItem(accountKey) || "null");
@@ -534,7 +535,11 @@ document
     try {
       old = getAccount();
     } catch (e) {}
-    const list = users();
+    const list = users().sort((a, b) => {
+      const aCreated = Date.parse(a.created_at || "") || Number.MAX_SAFE_INTEGER;
+      const bCreated = Date.parse(b.created_at || "") || Number.MAX_SAFE_INTEGER;
+      return aCreated - bCreated || customerIdentity(a).localeCompare(customerIdentity(b));
+    });
     if (old && !list.some((user) => user.email === old.email)) {
       list.push({
         ...old,
@@ -594,12 +599,16 @@ document
   document.body.appendChild(adminView);
   const renderAdmin = () => {
     migrate();
-    const list = users();
+    const list = users().sort((a, b) => {
+      const aCreated = Date.parse(a.created_at || "") || Number.MAX_SAFE_INTEGER;
+      const bCreated = Date.parse(b.created_at || "") || Number.MAX_SAFE_INTEGER;
+      return aCreated - bCreated || customerIdentity(a).localeCompare(customerIdentity(b));
+    });
     document.getElementById("adminUsers").innerHTML = list.length
       ? list
-          .map((user, index) => {
+          .map((user) => {
             const count = Math.min(6, Number(user.stamps || 0));
-            return `<article class="admin-user-card"><div class="admin-user-head"><div class="avatar">${(user.name || user.email || "?")[0].toUpperCase()}</div><div><h3>${user.name || "Cliente"}</h3><p>${user.email}<br>${user.phone || "Telefone não informado"}</p></div></div><div class="admin-stamps">${Array.from({ length: 6 }, (_, i) => `<span class="admin-stamp ${i < count ? "filled" : ""}">${i < count ? "✓" : i === 5 ? "GRÁTIS" : ""}</span>`).join("")}</div><div class="admin-card-footer"><span>${count}/6 assinaturas</span><button class="primary-button admin-sign" data-index="${index}" type="button">Adicionar assinatura</button></div></article>`;
+            return `<article class="admin-user-card" data-id="${safe(customerIdentity(user))}"><div class="admin-user-head"><div class="avatar">${(user.name || user.email || "?")[0].toUpperCase()}</div><div><h3>${user.name || "Cliente"}</h3><p>${user.email}<br>${user.phone || "Telefone não informado"}</p></div></div><div class="admin-stamps">${Array.from({ length: 6 }, (_, i) => `<span class="admin-stamp ${i < count ? "filled" : ""}">${i < count ? "✓" : i === 5 ? "GRÁTIS" : ""}</span>`).join("")}</div><div class="admin-card-footer"><span>${count}/6 assinaturas</span><button class="primary-button admin-sign" data-id="${safe(customerIdentity(user))}" type="button">Adicionar assinatura</button></div></article>`;
           })
           .join("")
       : '<div class="empty-state"><h3>Nenhum cliente cadastrado</h3><p>Os novos cadastros aparecerão aqui.</p></div>';
@@ -630,7 +639,7 @@ document
     const button = event.target.closest(".admin-sign");
     if (!button) return;
     const list = users(),
-      user = list[Number(button.dataset.index)];
+      user = list.find((item) => customerIdentity(item) === button.dataset.id);
     user.stamps = Math.min(6, Number(user.stamps || 0) + 1);
     saveUsers(list);
     if (getAccount()?.email === user.email)
@@ -656,7 +665,7 @@ document
         button = document.createElement("button");
       button.className = "outline-button admin-clear";
       button.type = "button";
-      button.dataset.index = source.dataset.index;
+      button.dataset.id = card.dataset.id || source.dataset.id;
       button.textContent = "Apagar assinaturas";
       card.querySelector(".admin-card-footer").appendChild(button);
     });
@@ -678,16 +687,14 @@ document
           return [];
         }
       })(),
-      user = list[Number(button.dataset.index)];
+      user = list.find((item) => customerIdentity(item) === button.dataset.id);
     if (!user) return;
     user.stamps = 0;
     localStorage.setItem("blue_blade_users", JSON.stringify(list));
     const current = getAccount();
     if (current?.email === user.email)
       localStorage.setItem("blue_blade_loyalty_stamps", "0");
-    const sign = document.querySelector(
-      `.admin-sign[data-index="${button.dataset.index}"]`,
-    );
+    const sign = button.closest(".admin-user-card")?.querySelector(".admin-sign");
     sign?.click();
   });
 })();
@@ -754,7 +761,7 @@ document.getElementById("adminUsers")?.addEventListener("click", (event) => {
           return [];
         }
       })(),
-      user = list[Number(button.dataset.index)];
+      user = list.find((item) => customerIdentity(item) === button.dataset.id);
     if (!user) return;
     user.stamps = 0;
     localStorage.setItem("blue_blade_users", JSON.stringify(list));
@@ -946,13 +953,13 @@ document.getElementById("adminUsers")?.addEventListener("click", (event) => {
   const decorate = () =>
     adminUsers.querySelectorAll(".admin-user-card").forEach((card) => {
       if (card.querySelector(".admin-guest-stamps")) return;
-      const index = card.querySelector(".admin-sign")?.dataset.index;
-      if (index === undefined) return;
-      const user = getUsers()[Number(index)] || {},
+      const id = card.dataset.id || card.querySelector(".admin-sign")?.dataset.id;
+      if (!id) return;
+      const user = getUsers().find((item) => customerIdentity(item) === id) || {},
         count = Math.min(3, Number(user.guestStamps || 0));
       const row = document.createElement("div");
       row.className = "admin-guest-area";
-      row.innerHTML = `<div class="admin-guest-title"><span>Assinaturas de convidados</span><strong>${count}/3</strong></div><div class="admin-guest-stamps">${Array.from({ length: 3 }, (_, i) => `<span class="admin-stamp ${i < count ? "filled" : ""}">${i < count ? "✓" : ""}</span>`).join("")}</div><button class="outline-button admin-guest-sign" data-index="${index}" type="button">Adicionar convidado</button>`;
+      row.innerHTML = `<div class="admin-guest-title"><span>Assinaturas de convidados</span><strong>${count}/3</strong></div><div class="admin-guest-stamps">${Array.from({ length: 3 }, (_, i) => `<span class="admin-stamp ${i < count ? "filled" : ""}">${i < count ? "✓" : ""}</span>`).join("")}</div><button class="outline-button admin-guest-sign" data-id="${safe(customerIdentity(user))}" type="button">Adicionar convidado</button>`;
       card.querySelector(".admin-card-footer").before(row);
     });
   const observer = new MutationObserver(decorate);
@@ -961,7 +968,7 @@ document.getElementById("adminUsers")?.addEventListener("click", (event) => {
     const button = event.target.closest(".admin-guest-sign");
     if (button) {
       const list = getUsers(),
-        user = list[Number(button.dataset.index)];
+        user = list.find((item) => customerIdentity(item) === button.dataset.id);
       if (!user) return;
       user.guestStamps = Math.min(3, Number(user.guestStamps || 0) + 1);
       saveUsers(list);
@@ -982,7 +989,7 @@ document.getElementById("adminUsers")?.addEventListener("click", (event) => {
     if (clear) {
       setTimeout(() => {
         const list = getUsers(),
-          user = list[Number(clear.dataset.index)];
+          user = list.find((item) => customerIdentity(item) === clear.dataset.id);
         if (!user) return;
         user.guestStamps = 0;
         saveUsers(list);
@@ -1023,7 +1030,7 @@ document.getElementById("adminUsers")?.addEventListener("click", (event) => {
             return [];
           }
         })(),
-        user = list[Number(clear.dataset.index)];
+        user = list.find((item) => customerIdentity(item) === clear.dataset.id);
       if (!user) return;
       user.stamps = 0;
       user.guestStamps = 0;
@@ -1476,7 +1483,7 @@ document.getElementById("adminUsers")?.addEventListener("click", (event) => {
       const button = document.createElement("button");
       button.className = "outline-button admin-delete-card";
       button.type = "button";
-      button.dataset.index = source.dataset.index;
+      button.dataset.id = card.dataset.id || source.dataset.id;
       button.textContent = "Excluir cartão";
       card.querySelector(".admin-card-footer")?.appendChild(button);
     });
@@ -1503,7 +1510,7 @@ document.getElementById("adminUsers")?.addEventListener("click", (event) => {
         return [];
       }
     })();
-    const user = list[Number(button.dataset.index)];
+    const user = list.find((item) => customerIdentity(item) === button.dataset.id);
     if (!user) return;
 
     button.disabled = true;
@@ -1511,10 +1518,17 @@ document.getElementById("adminUsers")?.addEventListener("click", (event) => {
       const deleteCustomer = window.blueBladeSync?.deleteCustomer;
       if (!deleteCustomer)
         throw new Error("Sincronização com o Supabase indisponível.");
-      await deleteCustomer(user);
+      const sync = window.blueBladeSync;
+      sync?.pause?.();
+      try {
+        await deleteCustomer(user);
+      } finally {
+        sync?.resume?.();
+      }
       const email = String(user.email || "").toLowerCase();
       const nextUsers = list.filter(
-        (item) => String(item.email || "").toLowerCase() !== email,
+        (item) => customerIdentity(item) !== button.dataset.id &&
+          String(item.email || "").toLowerCase() !== email,
       );
       localStorage.setItem("blue_blade_users", JSON.stringify(nextUsers));
       let account = null;
@@ -1621,7 +1635,9 @@ document.getElementById("adminUsers")?.addEventListener("click", (event) => {
       const saved = await persistCustomer(user);
       if (saved) Object.assign(user, saved);
       saveUsers(
-        getUsers().map((item) => (item.email === user.email ? user : item)),
+        getUsers().map((item) =>
+          customerIdentity(item) === customerIdentity(user) ? user : item,
+        ),
       );
       updateCard(button, user);
     } catch (error) {
@@ -1647,7 +1663,7 @@ document.getElementById("adminUsers")?.addEventListener("click", (event) => {
       )
         return;
       const list = getUsers();
-      const user = list[Number(button.dataset.index)];
+      const user = list.find((item) => customerIdentity(item) === button.dataset.id);
       if (!user) return;
       if (button.classList.contains("admin-clear")) {
         user.stamps = 0;
@@ -1839,15 +1855,18 @@ document.getElementById("adminUsers")?.addEventListener("click", (event) => {
       )
         merged.push(user);
     });
-    const visible = merged.filter(
-      (user) => String(user.email || "").toLowerCase() !== adminEmail,
-    );
+    const visible = merged
+      .filter((user) => String(user.email || "").toLowerCase() !== adminEmail)
+      .sort((a, b) => {
+        const aCreated = Date.parse(a.created_at || "") || Number.MAX_SAFE_INTEGER;
+        const bCreated = Date.parse(b.created_at || "") || Number.MAX_SAFE_INTEGER;
+        return aCreated - bCreated || customerIdentity(a).localeCompare(customerIdentity(b));
+      });
     adminUsers.innerHTML = visible.length
       ? visible
           .map((user) => {
             const count = Math.min(6, Number(user.stamps || 0));
-            const index = merged.indexOf(user);
-            return `<article class="admin-user-card"><div class="admin-user-head"><div class="avatar">${(user.name || user.email || "?")[0].toUpperCase()}</div><div><h3>${safe(user.name || "Cliente")}</h3><p>${safe(user.email)}<br>${safe(user.phone || "Telefone não informado")}</p></div></div><div class="admin-stamps">${Array.from({ length: 6 }, (_, i) => `<span class="admin-stamp ${i < count ? "filled" : ""}">${i < count ? "✓" : i === 5 ? "GRÁTIS" : ""}</span>`).join("")}</div><div class="admin-card-footer"><span>${count}/6 assinaturas</span><button class="primary-button admin-sign" data-index="${index}" type="button">Adicionar assinatura</button></div></article>`;
+            return `<article class="admin-user-card" data-id="${safe(customerIdentity(user))}"><div class="admin-user-head"><div class="avatar">${(user.name || user.email || "?")[0].toUpperCase()}</div><div><h3>${safe(user.name || "Cliente")}</h3><p>${safe(user.email)}<br>${safe(user.phone || "Telefone não informado")}</p></div></div><div class="admin-stamps">${Array.from({ length: 6 }, (_, i) => `<span class="admin-stamp ${i < count ? "filled" : ""}">${i < count ? "✓" : i === 5 ? "GRÁTIS" : ""}</span>`).join("")}</div><div class="admin-card-footer"><span>${count}/6 assinaturas</span><button class="primary-button admin-sign" data-id="${safe(customerIdentity(user))}" type="button">Adicionar assinatura</button></div></article>`;
           })
           .join("")
       : '<div class="empty-state"><h3>Nenhum cliente cadastrado</h3><p>Os novos cadastros aparecerão aqui.</p></div>';
