@@ -15,12 +15,13 @@
   try { db = window.supabase.createClient(url, anonKey); } catch (e) { return; }
   if (!db) return;
   window.blueBladeSupabase = db;
-  window.blueBladeSync = { saveCustomer: saveCustomer, updateCustomerStamps: updateCustomerStamps, deleteCustomer: deleteCustomer, pullCustomer: pullCustomer, refreshCurrentCustomer: refreshCurrentCustomer, pullCustomers: pullCustomers, pause: function () { syncPaused++; }, resume: function () { syncPaused = Math.max(0, syncPaused - 1); }, persistCustomer: persistCustomer };
+  window.blueBladeSync = { saveCustomer: saveCustomer, updateCustomerStamps: updateCustomerStamps, deleteCustomer: deleteCustomer, pullCustomer: pullCustomer, refreshCurrentCustomer: refreshCurrentCustomer, pullCustomers: pullCustomers, pause: function () { syncPaused++; }, resume: function () { syncPaused = Math.max(0, syncPaused - 1); if (!syncPaused && deferredUserPush) { deferredUserPush = false; debounce('u', pushUsers); } }, persistCustomer: persistCustomer };
 
   var LS = window.localStorage;
   var rawSetItem = Storage.prototype.setItem;
   var suppress = false;
   var syncPaused = 0;
+  var deferredUserPush = false;
   var localWritePending = false;
   var localWriteVersion = 0;
   var timers = {};
@@ -43,6 +44,22 @@
       var bDate = Date.parse(b && b.created_at || '') || Number.MAX_SAFE_INTEGER;
       return aDate - bDate || customerIdentity(a).localeCompare(customerIdentity(b));
     });
+  }
+  function cacheCustomer(user) {
+    var identity = customerIdentity(user);
+    var email = String(user && user.email || '').toLowerCase();
+    var users = parseArr('blue_blade_users').filter(function (item) {
+      return customerIdentity(item) !== identity && String(item.email || '').toLowerCase() !== email;
+    });
+    users.push(user);
+    cacheWrite('blue_blade_users', JSON.stringify(sortCustomers(users)));
+    var account = parseObj('blue_blade_account');
+    if (account && String(account.email || '').toLowerCase() === email) {
+      cacheWrite('blue_blade_account', JSON.stringify(user));
+      cacheWrite('blue_blade_loyalty_stamps', String(user.stamps || 0));
+      cacheWrite('blue_blade_guest_stamps', String(user.guestStamps || 0));
+    }
+    return user;
   }
 
   function notifySyncError(error) {
@@ -133,7 +150,10 @@
       .select('*')
       .single();
     if (updated.error) throw updated.error;
-    return rowToUser(updated.data);
+    var saved = rowToUser(updated.data);
+    cacheCustomer(saved);
+    notify('blueblade:customers-updated', parseArr('blue_blade_users'));
+    return saved;
   }
 
   async function deleteCustomer(user) {
@@ -240,6 +260,7 @@
   }
 
   async function pushUsers() {
+    if (syncPaused) return;
     var auth = await db.auth.getSession();
     if (!auth.data || !auth.data.session) return;
     var users = parseArr('blue_blade_users').filter(function (user) { return !isDeleted(user); });
@@ -383,12 +404,6 @@
     return changed;
   }
 
-  async function syncNow() {
-    try {
-      await pullAll();
-    } catch (e) {}
-  }
-
   var watched = { blue_blade_users: 1, blue_blade_account: 1, blue_blade_contacts: 1, blue_blade_bookings: 1 };
   Storage.prototype.setItem = function (k, v) {
     if (k === 'blue_blade_users') {
@@ -399,8 +414,9 @@
       if (k === 'blue_blade_users' || k === 'blue_blade_account') {
         localWritePending = true;
         localWriteVersion++;
+        if (syncPaused) deferredUserPush = true;
       }
-      if (k === 'blue_blade_users' || k === 'blue_blade_account') debounce('u', pushUsers);
+      if ((k === 'blue_blade_users' || k === 'blue_blade_account') && !syncPaused) debounce('u', pushUsers);
       if (k === 'blue_blade_contacts') debounce('c', pushContacts);
       if (k === 'blue_blade_bookings') debounce('b', pushBookings);
     }
@@ -411,9 +427,10 @@
   pushUsers = async function () {
     var version = localWriteVersion;
     try { return await originalPushUsers(); }
-    finally { if (version === localWriteVersion) localWritePending = false; }
+    finally {
+      if (syncPaused) deferredUserPush = true;
+      else if (version === localWriteVersion) localWritePending = false;
+    }
   };
 
-  syncNow();
-  setInterval(syncNow, 8000);
 })();

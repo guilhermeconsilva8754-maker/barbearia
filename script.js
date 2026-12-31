@@ -627,6 +627,7 @@ document
     document.getElementById("contactsView").classList.add("hidden");
     adminView.classList.remove("hidden");
     renderAdmin();
+    window.blueBladeLoadAdminCustomers?.();
   };
   adminButton.onclick = showAdmin;
   const topAdmin = document.createElement("button");
@@ -936,123 +937,8 @@ document.getElementById("adminUsers")?.addEventListener("click", (event) => {
         "Recebemos sua informação. Aguarde a confirmação do administrador para a assinatura do cartão.";
   };
 })();
-(() => {
-  const adminUsers = document.getElementById("adminUsers");
-  if (!adminUsers) return;
-  const usersKey = "blue_blade_users",
-    guestKey = "blue_blade_guest_stamps",
-    getUsers = () => {
-      try {
-        const v = JSON.parse(localStorage.getItem(usersKey) || "[]");
-        return Array.isArray(v) ? v : [];
-      } catch (e) {
-        return [];
-      }
-    },
-    saveUsers = (list) => localStorage.setItem(usersKey, JSON.stringify(list));
-  const decorate = () =>
-    adminUsers.querySelectorAll(".admin-user-card").forEach((card) => {
-      if (card.querySelector(".admin-guest-stamps")) return;
-      const id = card.dataset.id || card.querySelector(".admin-sign")?.dataset.id;
-      if (!id) return;
-      const user = getUsers().find((item) => customerIdentity(item) === id) || {},
-        count = Math.min(3, Number(user.guestStamps || 0));
-      const row = document.createElement("div");
-      row.className = "admin-guest-area";
-      row.innerHTML = `<div class="admin-guest-title"><span>Assinaturas de convidados</span><strong>${count}/3</strong></div><div class="admin-guest-stamps">${Array.from({ length: 3 }, (_, i) => `<span class="admin-stamp ${i < count ? "filled" : ""}">${i < count ? "✓" : ""}</span>`).join("")}</div><button class="outline-button admin-guest-sign" data-id="${safe(customerIdentity(user))}" type="button">Adicionar convidado</button>`;
-      card.querySelector(".admin-card-footer").before(row);
-    });
-  const observer = new MutationObserver(decorate);
-  observer.observe(adminUsers, { childList: true, subtree: true });
-  adminUsers.addEventListener("click", (event) => {
-    const button = event.target.closest(".admin-guest-sign");
-    if (button) {
-      const list = getUsers(),
-        user = list.find((item) => customerIdentity(item) === button.dataset.id);
-      if (!user) return;
-      user.guestStamps = Math.min(3, Number(user.guestStamps || 0) + 1);
-      saveUsers(list);
-      if (getAccount()?.email === user.email)
-        localStorage.setItem(guestKey, String(user.guestStamps));
-      const card = button.closest(".admin-user-card"),
-        count = user.guestStamps;
-      card.querySelector(".admin-guest-stamps").innerHTML = Array.from(
-        { length: 3 },
-        (_, i) =>
-          `<span class="admin-stamp ${i < count ? "filled" : ""}">${i < count ? "✓" : ""}</span>`,
-      ).join("");
-      card.querySelector(".admin-guest-title strong").textContent =
-        `${count}/3`;
-      return;
-    }
-    const clear = event.target.closest(".admin-clear");
-    if (clear) {
-      setTimeout(() => {
-        const list = getUsers(),
-          user = list.find((item) => customerIdentity(item) === clear.dataset.id);
-        if (!user) return;
-        user.guestStamps = 0;
-        saveUsers(list);
-        const current = getAccount();
-        if (current?.email === user.email) localStorage.setItem(guestKey, "0");
-        const card = clear.closest(".admin-user-card");
-        card
-          ?.querySelector(".admin-guest-stamps")
-          ?.querySelectorAll(".admin-stamp")
-          .forEach((stamp) => {
-            stamp.classList.remove("filled");
-            stamp.textContent = "";
-          });
-        const count = card?.querySelector(".admin-guest-title strong");
-        if (count) count.textContent = "0/3";
-      }, 0);
-    }
-  });
-  decorate();
-})();
-(() => {
-  const adminUsers = document.getElementById("adminUsers");
-  if (!adminUsers) return;
-  adminUsers.addEventListener(
-    "click",
-    (event) => {
-      const clear = event.target.closest(".admin-clear");
-      if (!clear) return;
-      event.preventDefault();
-      event.stopImmediatePropagation();
-      const list = (function () {
-          try {
-            const v = JSON.parse(
-              localStorage.getItem("blue_blade_users") || "[]",
-            );
-            return Array.isArray(v) ? v : [];
-          } catch (e) {
-            return [];
-          }
-        })(),
-        user = list.find((item) => customerIdentity(item) === clear.dataset.id);
-      if (!user) return;
-      user.stamps = 0;
-      user.guestStamps = 0;
-      localStorage.setItem("blue_blade_users", JSON.stringify(list));
-      const current = getAccount();
-      if (current?.email === user.email) {
-        localStorage.setItem("blue_blade_loyalty_stamps", "0");
-        localStorage.setItem("blue_blade_guest_stamps", "0");
-      }
-      const card = clear.closest(".admin-user-card");
-      card?.querySelectorAll(".admin-stamp").forEach((stamp) => {
-        stamp.classList.remove("filled");
-        stamp.textContent = "";
-      });
-      const mainCount = card?.querySelector(".admin-card-footer span");
-      if (mainCount) mainCount.textContent = "0/6 assinaturas";
-      const guestCount = card?.querySelector(".admin-guest-title strong");
-      if (guestCount) guestCount.textContent = "0/3";
-    },
-    true,
-  );
-})();
+
+
 (() => {
   const payment = document.getElementById("paymentScreen"),
     button = document.getElementById("confirmPix"),
@@ -1597,16 +1483,13 @@ document.getElementById("adminUsers")?.addEventListener("click", (event) => {
   });
 })();
 
-/* As mutações administrativas aguardam a confirmação do Supabase antes de
-   permitir qualquer leitura automática novamente. */
+/* Admin actions: one delegated handler with optimistic card updates. */
 (() => {
   const adminUsers = document.getElementById("adminUsers");
   if (!adminUsers) return;
   const getUsers = () => {
     try {
-      const value = JSON.parse(
-        localStorage.getItem("blue_blade_users") || "[]",
-      );
+      const value = JSON.parse(localStorage.getItem("blue_blade_users") || "[]");
       return Array.isArray(value) ? value : [];
     } catch (_) {
       return [];
@@ -1614,80 +1497,85 @@ document.getElementById("adminUsers")?.addEventListener("click", (event) => {
   };
   const saveUsers = (list) =>
     localStorage.setItem("blue_blade_users", JSON.stringify(list));
-  const updateCard = (button, user) => {
-    const card = button.closest(".admin-user-card");
+  const updateCard = (card, user) => {
     if (!card) return;
-    const mainCount = card.querySelector(".admin-card-footer span");
-    if (mainCount)
-      mainCount.textContent = `${Math.min(6, Number(user.stamps || 0))}/6 assinaturas`;
-    const guestCount = card.querySelector(".admin-guest-title strong");
-    if (guestCount)
-      guestCount.textContent = `${Math.min(3, Number(user.guestStamps || 0))}/3`;
+    const count = Math.min(6, Number(user.stamps || 0));
+    const guests = Math.min(3, Number(user.guestStamps || 0));
+    const totals = card.querySelector(".admin-card-footer span");
+    if (totals) totals.textContent = `${count}/6 assinaturas`;
+    const guestTotal = card.querySelector(".admin-guest-title strong");
+    if (guestTotal) guestTotal.textContent = `${guests}/3`;
+    card.querySelectorAll(".admin-stamps .admin-stamp").forEach((stamp, index) => {
+      const filled = index < count;
+      stamp.classList.toggle("filled", filled);
+      stamp.textContent = filled ? "✓" : index === 5 ? "GRÁTIS" : "";
+    });
+    card.querySelectorAll(".admin-guest-stamps .admin-stamp").forEach((stamp, index) => {
+      const filled = index < guests;
+      stamp.classList.toggle("filled", filled);
+      stamp.textContent = filled ? "✓" : "";
+    });
   };
-  const persist = async (button, user) => {
-    button.disabled = true;
+  const persist = async (card, user, previous) => {
+    const buttons = [...card.querySelectorAll("button")];
+    buttons.forEach((button) => (button.disabled = true));
     try {
-      const persistCustomer =
-        window.blueBladeSync?.updateCustomerStamps ||
-        window.blueBladeSync?.persistCustomer;
-      if (!persistCustomer)
-        throw new Error("Sincronização com o Supabase indisponível.");
-      const saved = await persistCustomer(user);
+      const save = window.blueBladeSync?.updateCustomerStamps || window.blueBladeSync?.persistCustomer;
+      if (!save) throw new Error("Sincronização com o Supabase indisponível.");
+      const saved = await save(user);
       if (saved) Object.assign(user, saved);
-      saveUsers(
-        getUsers().map((item) =>
-          customerIdentity(item) === customerIdentity(user) ? user : item,
-        ),
-      );
-      updateCard(button, user);
+      updateCard(card, user);
     } catch (error) {
-      alert(
-        error?.message || "Não foi possível salvar a alteração no Supabase.",
-      );
+      Object.assign(user, previous);
+      updateCard(card, user);
+      alert(error?.message || "Não foi possível salvar a alteração no Supabase.");
     } finally {
-      button.disabled = false;
+      buttons.forEach((button) => (button.disabled = false));
     }
   };
-  document.addEventListener(
-    "click",
-    (event) => {
-      const button = event.target.closest?.(
-        "#adminUsers .admin-sign, #adminUsers .admin-guest-sign, #adminUsers .admin-clear",
-      );
-      if (!button) return;
-      event.preventDefault();
-      event.stopImmediatePropagation();
-      if (
-        button.classList.contains("admin-clear") &&
-        !confirm("Apagar todas as assinaturas deste cartão?")
-      )
-        return;
-      const list = getUsers();
-      const user = list.find((item) => customerIdentity(item) === button.dataset.id);
-      if (!user) return;
-      if (button.classList.contains("admin-clear")) {
-        user.stamps = 0;
-        user.guestStamps = 0;
-      } else if (button.classList.contains("admin-guest-sign"))
-        user.guestStamps = Math.min(3, Number(user.guestStamps || 0) + 1);
-      else user.stamps = Math.min(6, Number(user.stamps || 0) + 1);
-      saveUsers(list);
-      if (getAccount()?.email === user.email) {
-        localStorage.setItem(
-          "blue_blade_loyalty_stamps",
-          String(user.stamps || 0),
-        );
-        localStorage.setItem(
-          "blue_blade_guest_stamps",
-          String(user.guestStamps || 0),
-        );
+  adminUsers.addEventListener("click", async (event) => {
+    const button = event.target.closest?.(".admin-sign, .admin-guest-sign, .admin-clear, .admin-delete-card");
+    if (!button) return;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    const deleting = button.classList.contains("admin-delete-card");
+    const clearing = button.classList.contains("admin-clear");
+    if ((deleting || clearing) && !confirm(deleting ? "Tem certeza que deseja excluir este cartão?" : "Apagar todas as assinaturas deste cartão?")) return;
+    const list = getUsers();
+    const user = list.find((item) => customerIdentity(item) === button.dataset.id);
+    if (!user) return;
+    const card = button.closest(".admin-user-card");
+    if (deleting) {
+      const nextCard = card.nextSibling;
+      const sync = window.blueBladeSync;
+      sync?.pause?.();
+      saveUsers(list.filter((item) => customerIdentity(item) !== button.dataset.id && String(item.email || "").toLowerCase() !== String(user.email || "").toLowerCase()));
+      card.remove();
+      try {
+        if (!sync?.deleteCustomer) throw new Error("Sincronização com o Supabase indisponível.");
+        await sync.deleteCustomer(user);
+      } catch (error) {
+        saveUsers(list);
+        adminUsers.insertBefore(card, nextCard?.parentNode === adminUsers ? nextCard : null);
+        alert(error?.message || "Não foi possível excluir o cartão.");
+      } finally {
+        sync?.resume?.();
       }
-      persist(button, user);
-    },
-    true,
-  );
-})();
-(() => {
+      return;
+    }
+    const previous = { stamps: Number(user.stamps || 0), guestStamps: Number(user.guestStamps || 0) };
+    if (clearing) {
+      user.stamps = 0;
+      user.guestStamps = 0;
+    } else if (button.classList.contains("admin-guest-sign")) {
+      user.guestStamps = Math.min(3, Number(user.guestStamps || 0) + 1);
+    } else {
+      user.stamps = Math.min(6, Number(user.stamps || 0) + 1);
+    }
+    updateCard(card, user);
+    void persist(card, user, previous);
+  }, true);
+})();(() => {
   const save = document.getElementById("saveSchedule"),
     date = document.getElementById("scheduleDate"),
     status = document.getElementById("scheduleStatus");
@@ -1825,7 +1713,6 @@ document.getElementById("adminUsers")?.addEventListener("click", (event) => {
   const adminEmail = "guilherme.consilva8754@gmail.com";
   const adminUsers = document.getElementById("adminUsers");
   const adminView = document.getElementById("adminView");
-  let adminLoadError = "";
   const usersFromCache = () => {
     try {
       const list = JSON.parse(localStorage.getItem("blue_blade_users") || "[]");
@@ -1871,29 +1758,27 @@ document.getElementById("adminUsers")?.addEventListener("click", (event) => {
           .join("")
       : '<div class="empty-state"><h3>Nenhum cliente cadastrado</h3><p>Os novos cadastros aparecerão aqui.</p></div>';
   };
-  window.addEventListener("blueblade:customers-updated", (event) => {
-    if (!adminView || !adminView.classList.contains("hidden"))
-      renderRemoteAdmin(event.detail);
-  });
-  window.setInterval(() => {
-    if (
-      !adminView ||
-      adminView.classList.contains("hidden") ||
-      !window.blueBladeSync?.pullCustomers
-    )
-      return;
-    window.blueBladeSync.pullCustomers().catch((error) => {
-      const message = error.message || String(error);
-      if (message === adminLoadError) return;
-      adminLoadError = message;
-      window.alert(
-        `Não foi possível carregar os clientes do Supabase: ${message}`,
-      );
-      window.setTimeout(() => {
-        adminLoadError = "";
-      }, 1500);
-    });
-  }, 3000);
+  const refreshButton = document.createElement("button");
+  refreshButton.type = "button";
+  refreshButton.className = "outline-button admin-refresh";
+  refreshButton.textContent = "Atualizar clientes";
+  adminUsers.before(refreshButton);
+  window.blueBladeLoadAdminCustomers = async () => {
+    const pullCustomers = window.blueBladeSync?.pullCustomers;
+    if (!pullCustomers) return;
+    refreshButton.disabled = true;
+    refreshButton.textContent = "Atualizando...";
+    try {
+      const remoteUsers = await pullCustomers();
+      renderRemoteAdmin(remoteUsers);
+    } catch (error) {
+      alert(`Não foi possível carregar os clientes do Supabase: ${error.message || error}`);
+    } finally {
+      refreshButton.disabled = false;
+      refreshButton.textContent = "Atualizar clientes";
+    }
+  };
+  refreshButton.addEventListener("click", () => window.blueBladeLoadAdminCustomers());
   const refreshCard = (user) => {
     const overlay = document.getElementById("stampOverlay");
     const message = document.getElementById("loyaltyMessage");
@@ -1911,13 +1796,6 @@ document.getElementById("adminUsers")?.addEventListener("click", (event) => {
   window.addEventListener("blueblade:customer-updated", (event) =>
     refreshCard(event.detail),
   );
-  window.setInterval(() => {
-    if (
-      document.getElementById("myCard") &&
-      window.blueBladeSync?.refreshCurrentCustomer
-    )
-      window.blueBladeSync.refreshCurrentCustomer().catch(() => {});
-  }, 2500);
 })();
 
 /* Aviso automático pelo WhatsApp Cloud API; o link wa.me continua como fallback. */
