@@ -279,10 +279,15 @@ if (localStorage.getItem(sessionKey) && getAccount()) openApp();
   todayButton.className = "outline-button payment-today-button";
   todayButton.textContent = "Avisar que vou cortar hoje";
   todayButton.onclick = () => {
+    const selectedProfessional = document.querySelector(
+      "#paymentScreen .professional-option.selected",
+    )?.dataset.professional;
+    const phone =
+      selectedProfessional === "luan" ? "559492191957" : "5594992270764";
     const message = encodeURIComponent(
       "Olá! Vou cortar hoje na Blue Blade. Gostaria de avisar e confirmar meu atendimento.",
     );
-    window.open(`https://wa.me/5594992270764?text=${message}`, "_blank");
+    window.open(`https://wa.me/${phone}?text=${message}`, "_blank");
   };
   confirmButton?.after(todayButton);
 
@@ -460,7 +465,8 @@ if (localStorage.getItem(sessionKey) && getAccount()) openApp();
     calculator.classList.remove("hidden");
   };
   document.getElementById("copyPix").onclick = async () => {
-    await navigator.clipboard?.writeText("092.985.462-46");
+    const key = document.querySelector(".pix-key strong")?.textContent || "";
+    await navigator.clipboard?.writeText(key);
     document.getElementById("copyPix").textContent = "Chave copiada ✓";
   };
   document.getElementById("confirmPix").onclick = () => {
@@ -1083,6 +1089,16 @@ document.getElementById("adminUsers")?.addEventListener("click", (event) => {
   view.appendChild(screen);
   const date = screen.querySelector("#scheduleDate"),
     status = screen.querySelector("#scheduleStatus");
+  const scheduleEyebrow = screen.querySelector(".schedule-header .eyebrow");
+  const scheduleTitle = screen.querySelector(".schedule-header h2");
+  const scheduleDescription = screen.querySelector(
+    ".schedule-header p:not(.eyebrow)",
+  );
+  const defaultScheduleHeader = {
+    eyebrow: scheduleEyebrow.textContent,
+    title: scheduleTitle.textContent,
+    description: scheduleDescription.textContent,
+  };
   date.min = new Date().toISOString().split("T")[0];
   screen.querySelectorAll(".time-slot").forEach(
     (slot) =>
@@ -1095,6 +1111,22 @@ document.getElementById("adminUsers")?.addEventListener("click", (event) => {
       }),
   );
   button.addEventListener("click", () => {
+    const professional =
+      document.querySelector("#paymentScreen .professional-option.selected")
+        ?.dataset.professional || "guilherme";
+    screen.dataset.professional = professional;
+    screen.dataset.time = "";
+    if (professional === "luan") {
+      scheduleEyebrow.textContent = "AGENDA EXCLUSIVA DO LUAN";
+      scheduleTitle.textContent = "Agende com Luan";
+      scheduleDescription.textContent =
+        "Escolha um horario disponivel somente na agenda do Luan.";
+    } else {
+      scheduleEyebrow.textContent = defaultScheduleHeader.eyebrow;
+      scheduleTitle.textContent = "Agende com Guilherme";
+      scheduleDescription.textContent = defaultScheduleHeader.description;
+    }
+    screen.querySelector("#saveSchedule").disabled = false;
     payment.classList.add("hidden");
     screen.classList.remove("hidden");
     window.scrollTo(0, 0);
@@ -1115,7 +1147,8 @@ document.getElementById("adminUsers")?.addEventListener("click", (event) => {
       time,
       email: (getAccount() || {}).email || "",
     };
-    localStorage.setItem("blue_blade_booking", JSON.stringify(booking));
+    if (screen.dataset.professional !== "luan")
+      localStorage.setItem("blue_blade_booking", JSON.stringify(booking));
     status.textContent = `Horário reservado: ${date.value.split("-").reverse().join("/")} às ${time}.`;
     screen.querySelector("#saveSchedule").disabled = true;
   };
@@ -1127,23 +1160,28 @@ document.getElementById("adminUsers")?.addEventListener("click", (event) => {
     status = document.getElementById("scheduleStatus"),
     save = document.getElementById("saveSchedule"),
     slots = [...screen.querySelectorAll(".time-slot")],
-    key = "blue_blade_bookings";
+    key = () =>
+      screen.dataset.professional === "luan"
+        ? "blue_blade_bookings_luan"
+        : "blue_blade_bookings";
   const getBookings = () => {
     let list = [];
     try {
-      const v = JSON.parse(localStorage.getItem(key) || "[]");
+      const v = JSON.parse(localStorage.getItem(key()) || "[]");
       list = Array.isArray(v) ? v : [];
     } catch (e) {}
-    let old = null;
-    try {
-      old = JSON.parse(localStorage.getItem("blue_blade_booking") || "null");
-    } catch (e) {}
-    if (
-      old &&
-      !list.some((item) => item.date === old.date && item.time === old.time)
-    ) {
-      list.push(old);
-      localStorage.setItem(key, JSON.stringify(list));
+    if (screen.dataset.professional !== "luan") {
+      let old = null;
+      try {
+        old = JSON.parse(localStorage.getItem("blue_blade_booking") || "null");
+      } catch (e) {}
+      if (
+        old &&
+        !list.some((item) => item.date === old.date && item.time === old.time)
+      ) {
+        list.push(old);
+        localStorage.setItem(key(), JSON.stringify(list));
+      }
     }
     return list;
   };
@@ -1202,14 +1240,20 @@ document.getElementById("adminUsers")?.addEventListener("click", (event) => {
       date: date.value,
       time,
       email: (getAccount() || {}).email || "",
+      professional: screen.dataset.professional || "guilherme",
     });
-    localStorage.setItem(key, JSON.stringify(list));
+    localStorage.setItem(key(), JSON.stringify(list));
     status.textContent = `Horário reservado: ${date.value.split("-").reverse().join("/")} às ${time}.`;
     refresh();
     save.disabled = true;
   });
   window.addEventListener("storage", (event) => {
-    if (event.key === key || event.key === "blue_blade_booking") refresh();
+    if (
+      event.key === key() ||
+      (screen.dataset.professional !== "luan" &&
+        event.key === "blue_blade_booking")
+    )
+      refresh();
   });
   setInterval(refresh, 1000);
   refresh();
@@ -1227,8 +1271,14 @@ document.getElementById("adminUsers")?.addEventListener("click", (event) => {
         [...document.querySelectorAll(".selected-service")]
           .map((item) => item.textContent.replace("×", "").trim())
           .join(", ") || "Serviço selecionado";
-    const message = `Olá, Guilherme! Novo agendamento na Blue Blade:%0A%0ACliente: ${account.name || "Não informado"}%0AE-mail: ${account.email || "Não informado"}%0ATelefone: ${account.phone || "Não informado"}%0AData: ${date.split("-").reverse().join("/")}%0AHorário: ${time}%0AServiço(s): ${services}`;
-    const whatsappUrl = `https://wa.me/5594992270764?text=${message}`;
+    const selectedProfessional = document.querySelector(
+      "#paymentScreen .professional-option.selected",
+    )?.dataset.professional;
+    const phone =
+      selectedProfessional === "luan" ? "559492191957" : "5594992270764";
+    const professionalName = selectedProfessional === "luan" ? "Luan" : "Guilherme";
+    const message = `Olá, ${professionalName}! Novo agendamento na Blue Blade:%0A%0ACliente: ${account.name || "Não informado"}%0AE-mail: ${account.email || "Não informado"}%0ATelefone: ${account.phone || "Não informado"}%0AData: ${date.split("-").reverse().join("/")}%0AHorário: ${time}%0AServiço(s): ${services}`;
+    const whatsappUrl = `https://wa.me/${phone}?text=${message}`;
     window.open(whatsappUrl, "_blank", "noopener,noreferrer");
   });
 })();
@@ -1339,6 +1389,75 @@ document.getElementById("adminUsers")?.addEventListener("click", (event) => {
     } catch (error) {
       console.warn("WhatsApp Cloud API:", error.message || error);
     }
+  });
+})();
+
+/* Seleção do profissional e dos dados Pix na tela de pagamento. */
+(() => {
+  const screen = document.getElementById("paymentScreen");
+  if (!screen) return;
+
+  const content = screen.querySelector(".payment-content");
+  const image = screen.querySelector(".pix-image");
+  const details = screen.querySelector(".pix-details");
+  const pixKey = screen.querySelector(".pix-key");
+  const pixTitle = details?.querySelector("h3");
+  const pixDescription = details?.querySelector(":scope > p");
+  const confirmButton = screen.querySelector("#confirmPix");
+  const status = screen.querySelector("#pixStatus");
+  if (!content || !image || !details || !pixKey || !confirmButton) return;
+
+  content.insertAdjacentHTML(
+    "beforebegin",
+    `<div class="professional-picker" role="group" aria-label="Escolha o barbeiro">
+      <p class="eyebrow">ESCOLHA COM QUEM VAI PAGAR</p>
+      <div class="professional-options">
+        <button class="professional-option" type="button" data-professional="luan" aria-pressed="false">
+          <img src="luan.jpg" alt="Luan, usando camisa cinza clara">
+          <span><strong>Luan</strong><small>Ver dados de pagamento</small></span>
+        </button>
+        <button class="professional-option" type="button" data-professional="guilherme" aria-pressed="false">
+          <img src="guilherme.jpg" alt="Guilherme, usando camisa preta">
+          <span><strong>Guilherme</strong><small>Ver dados de pagamento</small></span>
+        </button>
+      </div>
+      <p class="professional-hint">Escolha um barbeiro para ver os dados Pix correspondentes.</p>
+    </div>`,
+  );
+
+  image.hidden = true;
+  pixKey.hidden = true;
+  confirmButton.disabled = true;
+  confirmButton.title = "Escolha um barbeiro para continuar";
+
+  screen.querySelectorAll(".professional-option").forEach((option) => {
+    option.addEventListener("click", () => {
+      const isGuilherme = option.dataset.professional === "guilherme";
+      screen.querySelectorAll(".professional-option").forEach((item) => {
+        const selected = item === option;
+        item.classList.toggle("selected", selected);
+        item.setAttribute("aria-pressed", String(selected));
+      });
+
+      image.hidden = true;
+      pixKey.hidden = !isGuilherme;
+      confirmButton.disabled = false;
+      confirmButton.title = "";
+      if (pixTitle)
+        pixTitle.textContent = isGuilherme
+          ? "Pague via Pix para Guilherme"
+          : "Pagamento Pix do Luan em breve";
+      if (pixDescription)
+        pixDescription.textContent = isGuilherme
+          ? "Copie a chave Pix abaixo para pagar ao Guilherme."
+          : "A chave Pix do Luan será cadastrada depois. Você ainda pode continuar para agendar com ele pelo WhatsApp.";
+      if (status) status.textContent = "";
+      const contactNote = screen.querySelector(".payment-choice-note");
+      if (contactNote)
+        contactNote.textContent = isGuilherme
+          ? "Se for cortar hoje, envie uma mensagem para (94) 99227-0764."
+          : "Se for cortar hoje, envie uma mensagem para 94 9219-1957.";
+    });
   });
 })();
 
